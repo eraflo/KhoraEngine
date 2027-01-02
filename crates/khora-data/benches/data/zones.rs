@@ -129,8 +129,8 @@ fn landing(c: &mut Criterion) {
                 for _ in 0..runs {
                     let mut world = World::new();
                     let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-                    let prepared = prepare_with(&catalog, hold, Arc::clone(&level));
-                    let prepared = prepared.expect("prepares").without_source();
+                    let prepared = prepare_with(&catalog, hold, &level);
+                    let prepared = prepared.expect("prepares");
                     let start = Instant::now();
                     let applied = prepared.commit(&mut world, Identity::Keep);
                     spent += start.elapsed();
@@ -192,7 +192,7 @@ impl Trips {
         };
         let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
         let prepared = prepare_zone_with(&catalog, hold, opening, &NoStamps);
-        let prepared = prepared.expect("prepares").0.without_source();
+        let prepared = prepared.expect("prepares").0;
         let start = Instant::now();
         assert!(prepared.binds_as_now(world));
         drop(directory);
@@ -288,7 +288,7 @@ fn game_saved(zones: usize) -> (SceneFile, OneLevel) {
     }
     let own = (zones == 0).then_some((level, &*file));
     if own.is_some() {
-        let prepared = prepare(&mut world, level_of(sized(10_000))).expect("prepares");
+        let prepared = prepare(&mut world, &level_of(sized(10_000))).expect("prepares");
         prepared.commit(&mut world, Identity::Keep);
     }
     let zones = GameZones {
@@ -335,7 +335,7 @@ fn games(c: &mut Criterion) {
                         without: &[],
                     };
                     let prepared = prepare_save_with(&catalog, hold, game, &NoStamps);
-                    let prepared = prepared.expect("prepares").0.without_source();
+                    let prepared = prepared.expect("prepares").0;
                     let start = Instant::now();
                     let applied = prepared.commit(&mut world, Identity::Keep);
                     spent += start.elapsed();

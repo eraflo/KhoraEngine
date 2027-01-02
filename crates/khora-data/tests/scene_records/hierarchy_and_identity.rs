@@ -215,7 +215,7 @@ fn a_resident_identified_between_prepare_and_commit_keeps_its_id() {
 
     let mut dst = World::with_identity_seed(SEED);
     let resident = dst.spawn((Transform::identity(), Name::new("Resident")));
-    let prepared = prepare(&mut dst, record.clone()).expect("prepares");
+    let prepared = prepare(&mut dst, &record).expect("prepares");
     let resident_id = dst.persistent_id(resident).unwrap();
     assert_eq!(resident_id, saved_id, "premise: both take one identity");
     let applied = prepared.commit(&mut dst, Identity::Keep);

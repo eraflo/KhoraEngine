@@ -25,7 +25,7 @@ mod gpu_copy_work;
 mod lit_forward;
 mod lit_inputs;
 mod neutral;
-mod recording;
+pub(crate) mod recording;
 mod registration;
 mod scene_load;
 mod shader_complexity;

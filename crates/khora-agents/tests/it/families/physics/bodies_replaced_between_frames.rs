@@ -52,7 +52,7 @@ fn save_and_load(playing: &Rig, entity: EntityId) -> (Rig, EntityId) {
         .unwrap_or_else(|error| panic!("the game does not save: {error}"));
     let mut world = World::new();
     compose(&level, &save, &NoStamps)
-        .and_then(|record| prepare_game(&mut world, record))
+        .and_then(|record| prepare_game(&mut world, &record))
         .unwrap_or_else(|error| panic!("the game does not load: {error}"))
         .commit(&mut world, Identity::Keep);
     let id = playing.world.persistent_id(entity).expect("a live entity");

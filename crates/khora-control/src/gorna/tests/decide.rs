@@ -19,6 +19,7 @@
 use super::*;
 use crate::gorna::arbiter::{Arbiter, Greedy};
 use khora_core::agent::gorna::protocol::Trigger;
+use khora_core::agent::gorna::Planning;
 use khora_core::lane::cost::PerLink;
 
 use AgentImportance::{Critical, Important, Optional};

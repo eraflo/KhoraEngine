@@ -216,9 +216,9 @@ impl DecisionLoop {
         }
         let frame_time_id = MetricId::new("frame", "critical_ms");
         if self.store.get_sample_count(&frame_time_id) >= FRAME_TIME_MIN_SAMPLES {
-            let in_force = self.arbitrator.in_force();
+            let in_force = self.arbitrator.decision();
             let round = LastPaths {
-                lever: in_force.is_none_or(|allocation| allocation.lever),
+                lever: in_force.is_none_or(|decision| decision.allocation.lever),
                 least: self.arbitrator.least_path(),
                 planned: self.arbitrator.planned_path(),
             };

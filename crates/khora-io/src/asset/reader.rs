@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Context, Result};
 use khora_core::asset::{asset_key, AssetMetadata, AssetSource, AssetUUID, CompressionKind};
+use khora_core::util::panics::panic_text;
 
 use super::container::AssetContainer;
 use super::decoder_registry::DecoderRegistry;
@@ -476,7 +477,7 @@ impl AssetReader {
                 }
             }
             Err(payload) => {
-                let message = panic_message(payload.as_ref());
+                let message = panic_text(&*payload);
                 let reason = SecurityReason::DecoderPanic { message };
                 Err(self.refuse(metadata, content, TrustLayer::Decoder, reason))
             }
@@ -527,15 +528,6 @@ impl AssetReader {
 /// Returns the path a pack lists `file`, one of the project's root, at: beside the assets.
 pub(super) fn packed_key(file: ProjectFile) -> String {
     asset_key(&Path::new("..").join(file.rel_path()))
-}
-
-/// Returns a panic's message, when it carried one.
-fn panic_message(payload: &(dyn Any + Send)) -> String {
-    payload
-        .downcast_ref::<&str>()
-        .map(|message| (*message).to_owned())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "the decoder panicked".to_owned())
 }
 
 /// What a refused file is quarantined by.

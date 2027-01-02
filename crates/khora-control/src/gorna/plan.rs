@@ -21,7 +21,7 @@ use khora_core::agent::AgentImportance;
 use khora_core::lane::cost::{Cost, Device, PerDevice, PerLink};
 
 use super::round::Bid;
-use super::units::{busiest, each, micros, micros_of_ms};
+use super::units::{micros, micros_of_ms};
 
 /// What the round plans for one agent.
 #[derive(Debug, Clone)]
@@ -75,7 +75,7 @@ impl Plan {
                     .filter(|(_, row)| {
                         within(row.id, min, max) && row.confidence != CostBasis::Assumed
                     })
-                    .min_by_key(|(_, row)| busiest(&row.cost.time))
+                    .min_by_key(|(_, row)| row.cost.time.most())
                     .map(|(index, _)| index)
             }
             _ => None,
@@ -89,7 +89,7 @@ impl Plan {
                         AdaptationMode::Bounded { min, max } => !within(row.id, min, max),
                         _ => false,
                     }
-                    || cap.is_some_and(|cap| micros(busiest(&row.cost.time)) > cap)
+                    || cap.is_some_and(|cap| micros(row.cost.time.most()) > cap)
             })
             .collect();
         Self {
@@ -123,7 +123,7 @@ impl Plan {
             };
         }
         if let Some(fixed) = self.fixed {
-            return (each(&fixed.time, micros), memory, PerLink::default());
+            return (fixed.time.map(micros), memory, PerLink::default());
         }
         (time, memory, planned.transfer)
     }

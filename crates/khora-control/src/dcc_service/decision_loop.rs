@@ -27,17 +27,17 @@ use crate::budget_channel::BudgetChannel;
 use crate::dcc_context::DccContext;
 use crate::frame_target::display;
 use crate::gorna::{GornaArbitrator, Policies, RoundRequest};
+use crate::held_agent::HeldAgent;
 use crate::metrics::MetricStore;
 use crossbeam_channel::Receiver;
-use khora_core::agent::gorna::protocol::{Allocation, Envelope, Report, Trigger};
-use khora_core::agent::gorna::{AgentId, EpochRecord};
-use khora_core::agent::Agent;
+use khora_core::agent::gorna::protocol::{Envelope, Report, Trigger};
+use khora_core::agent::gorna::{AgentId, DecisionView, EpochDecision, EpochRecord};
 use khora_core::sync::{LockExt, RwLockExt};
 use khora_core::telemetry::{MetricId, TelemetryEvent};
 use khora_data::ecs::layout::LayoutAdvisor;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -203,11 +203,12 @@ impl DecisionLoop {
         // due trigger opens an epoch. The allocation is published
         // for the scheduler, which lends it at its next frame
         // start: this thread never lends.
-        let agents: Vec<Arc<Mutex<dyn Agent>>> = {
+        let agents: Vec<Arc<HeldAgent>> = {
             let registry = self.shared.registry.lock_recovered();
-            registry.iter_active(&ctx_copy.inactive).cloned().collect()
+            registry.active(&ctx_copy.inactive).cloned().collect()
         };
-        self.epochs.observe(&agents);
+        let names: BTreeSet<AgentId> = agents.iter().map(|held| held.id).collect();
+        self.epochs.observe(&names);
         if self.policies_changed() {
             self.epochs.raise(Trigger::PolicyChanged);
         }
@@ -217,7 +218,7 @@ impl DecisionLoop {
 
         // A replay publishes the recorded allocations, one a tick, in
         // order, until the trace is exhausted.
-        if !self.replay_next(&agents, multiplier) {
+        if !self.replay_next(&names, multiplier) {
             // A round stays open until a frame start lends its allocation:
             // none refreshes before.
             let lending = self.shared.channel().is_some_and(|c| c.waiting());
@@ -321,8 +322,8 @@ impl DecisionLoop {
     fn hand_in_force_to_new_channel(&mut self) {
         if let Some(channel) = self.shared.channel() {
             if !self.published_on.as_ref().is_some_and(|on| on.is(&channel)) {
-                if let Some(allocation) = self.arbitrator.in_force() {
-                    channel.publish(allocation.clone());
+                if let Some(decision) = self.arbitrator.decision() {
+                    channel.publish(decision.allocation.clone());
                 }
                 self.published_on = Some(channel);
             }
@@ -333,21 +334,22 @@ impl DecisionLoop {
     ///
     /// Taken and published under the replay's lock: a trace filed meanwhile starts
     /// at its first epoch, and once a stop returned nothing more is published.
-    fn replay_next(&mut self, agents: &[Arc<Mutex<dyn Agent>>], multiplier: f32) -> bool {
+    fn replay_next(&mut self, agents: &BTreeSet<AgentId>, multiplier: f32) -> bool {
         let shared = Arc::clone(&self.shared);
         let mut replay = shared.replay.lock_recovered();
         let Some(record) = replay.pop_front() else {
             return false;
         };
         self.arbitrator.reissue(&record);
-        if let Some(view) = self.arbitrator.view(true) {
-            shared.decision_watch.publish(view);
-        }
-        let epoch = record.allocation.epoch;
+        shared.decision_watch.publish(DecisionView {
+            decision: record.decision.clone(),
+            replayed: true,
+        });
+        let epoch = record.decision.allocation.epoch;
         // Read under the lock: a trace filed after a channel was connected is
         // lent whole on that one.
         if let Some(channel) = shared.channel() {
-            channel.publish_in_turn(record.allocation);
+            channel.publish_in_turn(record.decision.allocation);
         }
         drop(replay);
         // Named here too: a replay filed in the middle of a tick came after
@@ -367,7 +369,7 @@ impl DecisionLoop {
     fn open_epoch(
         &mut self,
         trigger: Trigger,
-        agents: &[Arc<Mutex<dyn Agent>>],
+        agents: &[Arc<HeldAgent>],
         ctx_copy: &DccContext,
         report: &AnalysisReport,
         multiplier: f32,
@@ -380,10 +382,8 @@ impl DecisionLoop {
         }
         // The target the frames since the last epoch ran under,
         // and the envelopes the round opens with.
-        let ran_under = self.arbitrator.target();
-        let in_force = (self.arbitrator.in_force())
-            .map(|allocation| allocation.envelopes.clone())
-            .unwrap_or_default();
+        let before = self.arbitrator.decision().cloned().unwrap_or_default();
+        let (ran_under, in_force) = (before.target, before.allocation.envelopes);
         // What the pace weighs a shorter frame by: read by the round itself.
         let least_target = (self.governing).least_target(display(&ctx_copy.hardware).1);
         let allocation = self.arbitrator.allocate(&RoundRequest {
@@ -395,10 +395,8 @@ impl DecisionLoop {
             waves: &self.waves,
             least_target,
         });
-        if let Some(view) = self.arbitrator.view(false) {
-            self.shared.decision_watch.publish(view);
-        }
-        self.epochs.opened(agents);
+        let decision = self.arbitrator.decision().cloned().unwrap_or_default();
+        (self.epochs).opened(&agents.iter().map(|held| held.id).collect());
         self.epochs.set_in_force(allocation.epoch);
         self.governing.issued(multiplier);
         self.governing.lent_by(allocation.epoch);
@@ -413,8 +411,12 @@ impl DecisionLoop {
                 in_force,
                 policies: &policies,
             };
-            self.record_epoch(&allocation, report, journal);
+            self.record_epoch(decision.clone(), report, journal);
         }
+        self.shared.decision_watch.publish(DecisionView {
+            decision,
+            replayed: false,
+        });
         if let Some(channel) = self.shared.channel() {
             channel.publish(allocation);
         }
@@ -432,7 +434,7 @@ impl DecisionLoop {
     }
 
     /// Appends the round just run to the recorded trace.
-    fn record_epoch(&mut self, allocation: &Allocation, report: &AnalysisReport, journal: Journal) {
+    fn record_epoch(&mut self, decision: EpochDecision, report: &AnalysisReport, journal: Journal) {
         let Journal {
             since,
             ran_under,
@@ -442,7 +444,7 @@ impl DecisionLoop {
         // Before the first round, the frames ran under no
         // target yet: the first one stands for it.
         let ran_under = if ran_under.is_zero() {
-            self.arbitrator.target()
+            decision.target
         } else {
             ran_under
         };
@@ -453,8 +455,7 @@ impl DecisionLoop {
         self.shared.recording.write_recovered().push(
             since,
             EpochRecord {
-                allocation: allocation.clone(),
-                target: arbitrator.target(),
+                decision,
                 offers: arbitrator.offers().to_vec(),
                 reports: by_agent(&self.reports)
                     .into_iter()
@@ -464,16 +465,12 @@ impl DecisionLoop {
                 policies,
                 hints,
                 reasons: report.alerts.clone(),
-                why: arbitrator.why().clone(),
                 importance: arbitrator.importance().to_vec(),
-                corrections: arbitrator.corrections().to_vec(),
                 memory: arbitrator.memory(),
                 background: arbitrator.background().to_vec(),
                 at: since.elapsed(),
                 frames,
                 in_force,
-                planning: arbitrator.planning().clone(),
-                planned: arbitrator.planned().to_vec(),
             },
         );
     }

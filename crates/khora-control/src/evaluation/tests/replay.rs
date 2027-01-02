@@ -26,8 +26,8 @@ use khora_core::agent::gorna::protocol::{
     Report, Trigger, Why,
 };
 use khora_core::agent::gorna::{
-    AdaptationMode, AgentId, Correction, DecisionTrace, EngineHint, EpochRecord, FrameSummary,
-    Planning,
+    AdaptationMode, AgentId, Correction, DecisionTrace, EngineHint, EpochDecision, EpochRecord,
+    FrameSummary, Planning,
 };
 use khora_core::agent::{Agent, AgentImportance, ExecutionPhase, ExecutionTiming, Place};
 use khora_core::lane::cost::{Cost, PerDevice};
@@ -90,36 +90,38 @@ fn epoch(
     importance: Vec<(AgentId, AgentImportance)>,
 ) -> EpochRecord {
     EpochRecord {
-        allocation: Allocation {
-            epoch: Epoch(epoch),
-            trigger: Trigger::Refresh,
-            envelopes: Vec::new(),
-            pins: Vec::new(),
-            allowed: Vec::new(),
-            price: None,
-            lever: false,
-            late: Vec::new(),
+        decision: EpochDecision {
+            allocation: Allocation {
+                epoch: Epoch(epoch),
+                trigger: Trigger::Refresh,
+                envelopes: Vec::new(),
+                pins: Vec::new(),
+                allowed: Vec::new(),
+                price: None,
+                lever: false,
+                late: Vec::new(),
+            },
+            target: us(target_us),
+            why: Why {
+                trigger: Trigger::Refresh,
+                ..Why::default()
+            },
+            corrections: Vec::new(),
+            planning: Planning::default(),
+            planned: Vec::new(),
         },
-        target: us(target_us),
         offers,
         reports: Vec::new(),
         waves: Vec::new(),
         policies: Vec::new(),
         hints: Vec::new(),
         reasons: Vec::new(),
-        why: Why {
-            trigger: Trigger::Refresh,
-            ..Why::default()
-        },
         importance,
-        corrections: Vec::new(),
         memory: PerDevice::default(),
         background: Vec::new(),
         at,
         frames: FrameSummary::default(),
         in_force: Vec::new(),
-        planning: Planning::default(),
-        planned: Vec::new(),
     }
 }
 
@@ -406,7 +408,7 @@ fn quoted_journal() -> DecisionTrace {
         vec![offer("ash", 2, rows(), HighPerformance)],
         vec![(ash, Important)],
     );
-    second.corrections = ash_corrected(1.5);
+    second.decision.corrections = ash_corrected(1.5);
     second.reports = vec![ran(1, HighPerformance, 4_400, 5_500)];
     second.frames = FrameSummary {
         count: 20,
@@ -684,7 +686,7 @@ fn a_journal_replayed_through_its_arbiter_decides_what_it_recorded() {
         trace
             .epochs
             .iter()
-            .map(|e| &e.allocation)
+            .map(|e| &e.decision.allocation)
             .collect::<Vec<_>>()
     );
 
@@ -693,14 +695,14 @@ fn a_journal_replayed_through_its_arbiter_decides_what_it_recorded() {
     assert_eq!(replayed.epochs.len(), trace.epochs.len());
     for (again, recorded) in replayed.epochs.iter().zip(&trace.epochs) {
         assert_eq!(
-            again.allocation, recorded.allocation,
+            again.allocation, recorded.decision.allocation,
             "epoch {:?} decided again",
-            recorded.allocation.epoch
+            recorded.decision.allocation.epoch
         );
         assert_eq!(
-            again.why, recorded.why,
+            again.why, recorded.decision.why,
             "epoch {:?} explained again",
-            recorded.allocation.epoch
+            recorded.decision.allocation.epoch
         );
     }
     assert_eq!(
@@ -766,9 +768,9 @@ fn a_journal_begun_while_the_dcc_runs_decides_its_first_epoch_again() {
 
     for (again, recorded) in replayed.epochs.iter().zip(&trace.epochs) {
         assert_eq!(
-            again.allocation, recorded.allocation,
+            again.allocation, recorded.decision.allocation,
             "epoch {:?} decided again",
-            recorded.allocation.epoch
+            recorded.decision.allocation.epoch
         );
     }
     assert_eq!(replayed.metrics.same_as_recorded, trace.epochs.len());
@@ -799,7 +801,7 @@ fn the_prediction_error_pairs_a_run_with_the_quote_of_the_epoch_it_ran_in() {
         vec![offer("ash", 2, rows(), LowPower)],
         vec![(ash, Important)],
     );
-    second.corrections = ash_corrected(3.0);
+    second.decision.corrections = ash_corrected(3.0);
     second.reports = vec![ran(1, LowPower, 1_000, 1_000)];
     let mut third = epoch(
         3,
@@ -848,11 +850,11 @@ fn corrected_journal(factor: f64, spread: f64, caution: f64) -> DecisionTrace {
         spread,
         runs: 30,
     };
-    record.corrections = vec![
+    record.decision.corrections = vec![
         (ash, LowPower, correction),
         (ash, HighPerformance, correction),
     ];
-    record.planning = Planning {
+    record.decision.planning = Planning {
         caution,
         ..Planning::default()
     };
@@ -950,12 +952,16 @@ fn a_journal_with_an_agent_busy_through_its_rounds_decides_what_it_recorded() {
     let trace = dcc.stop_decision_recording();
     dcc.stop();
     assert!(
-        (trace.epochs.iter()).any(|epoch| epoch.allocation.late.contains(&AgentId::new("pine"))),
+        (trace.epochs.iter()).any(|epoch| epoch
+            .decision
+            .allocation
+            .late
+            .contains(&AgentId::new("pine"))),
         "some round found pine busy: {:?}",
         trace
             .epochs
             .iter()
-            .map(|e| &e.allocation)
+            .map(|e| &e.decision.allocation)
             .collect::<Vec<_>>()
     );
 
@@ -963,11 +969,11 @@ fn a_journal_with_an_agent_busy_through_its_rounds_decides_what_it_recorded() {
 
     for (again, recorded) in replayed.epochs.iter().zip(&trace.epochs) {
         assert_eq!(
-            again.allocation, recorded.allocation,
+            again.allocation, recorded.decision.allocation,
             "epoch {:?} decided again",
-            recorded.allocation.epoch
+            recorded.decision.allocation.epoch
         );
-        assert_eq!(again.why, recorded.why);
+        assert_eq!(again.why, recorded.decision.why);
     }
 }
 
@@ -1033,9 +1039,9 @@ fn a_journals_safety_rounds_decide_again_as_recorded() {
             })
             .collect();
         let decision = arbiter.decide(&crate::gorna::Round {
-            epoch: record.allocation.epoch,
+            epoch: record.decision.allocation.epoch,
             trigger,
-            target: record.target,
+            target: record.decision.target,
             memory: PerDevice::default(),
             link_rate: Default::default(),
             waves: &[],
@@ -1044,17 +1050,23 @@ fn a_journals_safety_rounds_decide_again_as_recorded() {
             planning: Planning::default(),
         });
         record.in_force = std::mem::replace(&mut lent, decision.allocation.envelopes.clone());
-        record.allocation = decision.allocation;
-        record.why = decision.why;
+        record.decision.allocation = decision.allocation;
+        record.decision.why = decision.why;
     }
-    assert!(trace.epochs[0].why.binding.is_some(), "the floors breach");
-    assert!(trace.epochs[1].why.binding.is_none(), "opened as Safety");
+    assert!(
+        trace.epochs[0].decision.why.binding.is_some(),
+        "the floors breach"
+    );
+    assert!(
+        trace.epochs[1].decision.why.binding.is_none(),
+        "opened as Safety"
+    );
 
     let replayed = replay(&trace, Arbiters::GreedyExact);
 
     for (again, recorded) in replayed.epochs.iter().zip(&trace.epochs) {
-        assert_eq!(again.allocation, recorded.allocation);
-        assert_eq!(again.why, recorded.why);
+        assert_eq!(again.allocation, recorded.decision.allocation);
+        assert_eq!(again.why, recorded.decision.why);
     }
 }
 
@@ -1108,7 +1120,8 @@ fn a_journal_with_a_replay_between_its_epochs_decides_what_it_recorded() {
     dcc.stop();
     assert!(trace.epochs.len() > after, "live epochs after the replay");
     assert!(
-        (trace.epochs.windows(2)).any(|pair| pair[1].in_force != pair[0].allocation.envelopes),
+        (trace.epochs.windows(2))
+            .any(|pair| pair[1].in_force != pair[0].decision.allocation.envelopes),
         "a round opened with the replayed allocation in force"
     );
 
@@ -1116,9 +1129,9 @@ fn a_journal_with_a_replay_between_its_epochs_decides_what_it_recorded() {
 
     for (again, recorded) in replayed.epochs.iter().zip(&trace.epochs) {
         assert_eq!(
-            again.allocation, recorded.allocation,
+            again.allocation, recorded.decision.allocation,
             "epoch {:?} decided again",
-            recorded.allocation.epoch
+            recorded.decision.allocation.epoch
         );
     }
 }
@@ -1146,8 +1159,8 @@ fn an_epoch_opened_with_nothing_in_force_does_not_follow_on() {
         };
         replay(&alone, Arbiters::GreedyExact).epochs.remove(0)
     };
-    trace.epochs[0].allocation = decided_alone(&trace.epochs[0]).allocation;
-    let lent = trace.epochs[0].allocation.envelopes.clone();
+    trace.epochs[0].decision.allocation = decided_alone(&trace.epochs[0]).allocation;
+    let lent = trace.epochs[0].decision.allocation.envelopes.clone();
     assert_eq!(lent.len(), 1, "the first epoch lends ash: {lent:?}");
     let afresh = decided_alone(&trace.epochs[1]);
     assert_eq!(rows_of(&afresh), vec![("ash", HighPerformance)]);
@@ -1280,7 +1293,7 @@ fn planned_journal() -> DecisionTrace {
 fn a_journal_replayed_through_the_planned_arbiter_decides_what_it_recorded() {
     let trace = planned_journal();
     let corrected = |epoch: &EpochRecord, row: StrategyId| {
-        (epoch.corrections.iter())
+        (epoch.decision.corrections.iter())
             .find(|(agent, named, _)| *agent == AgentId::new("oak") && *named == row)
             .map(|(_, _, correction)| correction.factor)
     };
@@ -1293,35 +1306,35 @@ fn a_journal_replayed_through_the_planned_arbiter_decides_what_it_recorded() {
     assert!(
         corrected(last, LowPower).is_some_and(|factor| (factor - 2.0).abs() < 0.1),
         "oak's floor ran twice its quote: {:?}",
-        last.corrections
+        last.decision.corrections
     );
     assert!(
         corrected(first, Balanced).is_some_and(|factor| (factor - 1.0).abs() < 0.1),
         "oak's Balanced ran what it quoted: {:?}",
-        first.corrections
+        first.decision.corrections
     );
     assert!(
         trace.epochs.len() >= 5,
         "the DCC recorded a few epochs: {:?}",
         (trace.epochs.iter())
-            .map(|e| &e.allocation)
+            .map(|e| &e.decision.allocation)
             .collect::<Vec<_>>()
     );
     assert!(
         trace
             .epochs
             .iter()
-            .any(|epoch| !epoch.planning.switch.is_empty()),
+            .any(|epoch| !epoch.decision.planning.switch.is_empty()),
         "some round charged a switch: {:?}",
         (trace.epochs.iter())
-            .map(|e| &e.planning)
+            .map(|e| &e.decision.planning)
             .collect::<Vec<_>>()
     );
     assert!(
-        (trace.epochs.iter()).any(|epoch| epoch.planning.margin > Duration::ZERO),
+        (trace.epochs.iter()).any(|epoch| epoch.decision.planning.margin > Duration::ZERO),
         "some round kept a margin: {:?}",
         (trace.epochs.iter())
-            .map(|e| &e.planning)
+            .map(|e| &e.decision.planning)
             .collect::<Vec<_>>()
     );
 
@@ -1330,14 +1343,14 @@ fn a_journal_replayed_through_the_planned_arbiter_decides_what_it_recorded() {
     assert_eq!(replayed.epochs.len(), trace.epochs.len());
     for (again, recorded) in replayed.epochs.iter().zip(&trace.epochs) {
         assert_eq!(
-            again.allocation, recorded.allocation,
+            again.allocation, recorded.decision.allocation,
             "epoch {:?} decided again",
-            recorded.allocation.epoch
+            recorded.decision.allocation.epoch
         );
         assert_eq!(
-            again.why, recorded.why,
+            again.why, recorded.decision.why,
             "epoch {:?} explained again",
-            recorded.allocation.epoch
+            recorded.decision.allocation.epoch
         );
     }
     assert_eq!(replayed.metrics.same_as_recorded, trace.epochs.len());
@@ -1359,34 +1372,34 @@ fn a_recorded_epoch_plans_the_switch_the_dcc_measured() {
     let (oak, pine) = (AgentId::new("oak"), AgentId::new("pine"));
     let keep = u64::from(khora_core::agent::KEEP_EPOCHS);
     let priced = |epoch: &EpochRecord, agent: AgentId, row: StrategyId| {
-        (epoch.planning.switch.iter())
+        (epoch.decision.planning.switch.iter())
             .find(|(named, id, _)| *named == agent && *id == row)
             .map(|(_, _, prepare)| *prepare)
     };
     assert!(
-        (trace.epochs.iter()).any(|epoch| epoch.allocation.epoch.0 > keep),
+        (trace.epochs.iter()).any(|epoch| epoch.decision.allocation.epoch.0 > keep),
         "the DCC recorded epochs past {keep}: {:?}",
         (trace.epochs.iter())
-            .map(|e| e.allocation.epoch)
+            .map(|e| e.decision.allocation.epoch)
             .collect::<Vec<_>>()
     );
 
     for epoch in &trace.epochs {
-        let number = epoch.allocation.epoch.0;
+        let number = epoch.decision.allocation.epoch.0;
         let balanced = priced(epoch, oak, Balanced);
         if number <= keep {
             assert_eq!(
                 balanced,
                 Some(Duration::ZERO),
                 "epoch {number}: oak's Balanced is kept, in {:?}",
-                epoch.planning
+                epoch.decision.planning
             );
         } else {
             assert_eq!(
                 balanced,
                 Some(us(3_000)),
                 "epoch {number}: oak's Balanced as measured, in {:?}",
-                epoch.planning
+                epoch.decision.planning
             );
         }
         assert_eq!(
@@ -1398,7 +1411,7 @@ fn a_recorded_epoch_plans_the_switch_the_dcc_measured() {
             priced(epoch, pine, HighPerformance),
             Some(Duration::from_millis(5)),
             "epoch {number}: pine measured nothing, in {:?}",
-            epoch.planning
+            epoch.decision.planning
         );
     }
 }

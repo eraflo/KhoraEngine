@@ -32,7 +32,7 @@ pub use super::load_failure::LoadFailure;
 use super::loaded::Loaded;
 use super::page_plan::{check_plans, PagePlan};
 pub use super::prepared::Prepared;
-pub(super) use super::prepared::{Rows, Source, StagedCell, StagedRow};
+pub(super) use super::prepared::{Rows, StagedCell, StagedRow};
 use super::record::{LoadReport, ReportEntry, ReportKind};
 use super::resolver::Resolver;
 use super::retired::is_retired;
@@ -72,7 +72,7 @@ pub fn apply(
     record: &SceneRecord,
     identity: Identity,
 ) -> Result<Applied, LoadFailure> {
-    Ok(prepare_in_place(world, record, Kept::Scene)?.commit(world, identity))
+    Ok(prepare(world, record)?.commit(world, identity))
 }
 
 /// Plans every component the record declares, refusing one named like a
@@ -123,11 +123,9 @@ pub(super) fn to_register<'n>(
 /// is unknown, a file declaration is refused (named like a Rust component,
 /// declared twice, or unreadable), the pages do not fit together, a value cannot
 /// be read, or the hierarchy has a cycle. The failure carries the report so far.
-pub fn prepare(
-    world: &mut World,
-    record: impl Into<Arc<SceneRecord>>,
-) -> Result<Prepared, LoadFailure> {
-    prepare_shared(world, record.into(), Kept::Scene)
+pub fn prepare(world: &mut World, record: &SceneRecord) -> Result<Prepared, LoadFailure> {
+    let (catalog, hold) = readings(world, record.entities.len());
+    prepare_with(&catalog, hold, record)
 }
 
 /// Returns what a load reads of `world`, and a hold for the `wanted` ids it reserves.
@@ -152,67 +150,11 @@ pub(super) fn readings(world: &mut World, wanted: usize) -> (Arc<LoadCatalog>, R
 pub fn prepare_with(
     catalog: &LoadCatalog,
     hold: ReservationHold,
-    record: impl Into<Arc<SceneRecord>>,
-) -> Result<Prepared, LoadFailure> {
-    Ok(prepare_kept_with(catalog, hold, record.into(), Kept::Scene)?.built(catalog))
-}
-
-/// Prepares a load as [`prepare`] does, landing the entity known as `given.0` at `given.1`.
-///
-/// `given.1` is an id reserved before the load, which the load neither reserves nor gives
-/// back. Like [`prepare_in_place`], it keeps no source: it is committed before the borrow
-/// of `world` ends.
-pub(crate) fn prepare_at(
-    world: &mut World,
     record: &SceneRecord,
-    given: (PersistentId, EntityId),
-) -> Result<Prepared, LoadFailure> {
-    let (catalog, hold) = readings(world, record.entities.len());
-    let ties = Ties {
-        given: HashMap::from([given]),
-        elsewhere: None,
-    };
-    let refused = SessionOnlyRead::Refused;
-    prepare_given(&catalog, hold, record, Kept::Scene, ties, refused)
-}
-
-/// Prepares a load as [`prepare`] does, keeping only the components `kept` keeps.
-///
-/// Any other component the record holds is skipped and reported. The load
-/// shares `record`, to be prepared again from it should the world's
-/// components change before it commits.
-pub(super) fn prepare_shared(
-    world: &mut World,
-    record: Arc<SceneRecord>,
-    kept: Kept,
-) -> Result<Prepared, LoadFailure> {
-    let (catalog, hold) = readings(world, record.entities.len());
-    prepare_kept_with(&catalog, hold, record, kept)
-}
-
-/// Prepares a load as [`prepare_shared`] does, without the world.
-pub(super) fn prepare_kept_with(
-    catalog: &LoadCatalog,
-    hold: ReservationHold,
-    record: Arc<SceneRecord>,
-    kept: Kept,
 ) -> Result<Prepared, LoadFailure> {
     let (ties, refused) = (Ties::default(), SessionOnlyRead::Refused);
-    let mut prepared = prepare_given(catalog, hold, &record, kept, ties, refused)?;
-    prepared.set_source(Source::Record(record, kept));
-    Ok(prepared)
-}
-
-/// Prepares a load as [`prepare_shared`] does, keeping no source: for a load
-/// committed before the borrow of `world` ends, which nothing can make stale.
-pub(super) fn prepare_in_place(
-    world: &mut World,
-    record: &SceneRecord,
-    kept: Kept,
-) -> Result<Prepared, LoadFailure> {
-    let (catalog, hold) = readings(world, record.entities.len());
-    let (ties, refused) = (Ties::default(), SessionOnlyRead::Refused);
-    prepare_given(&catalog, hold, record, kept, ties, refused)
+    let prepared = prepare_given(catalog, hold, record, Kept::Scene, ties, refused)?;
+    Ok(prepared.built(catalog))
 }
 
 /// Prepares a load of `record`, tied as `ties` says, a value only a session holds read as
@@ -482,7 +424,6 @@ fn prepare_pages(
         report,
         hold,
         generation: world.generation(),
-        source: None,
         away: Vec::new(),
         newcomers: Vec::new(),
         waiting: Vec::new(),

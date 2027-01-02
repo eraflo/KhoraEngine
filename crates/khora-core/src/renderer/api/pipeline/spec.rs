@@ -108,7 +108,7 @@ fn uniform_entry(
 pub enum LayoutSpec {
     /// A canonical engine layout, resolved through the backend cache.
     Named(LayoutKey),
-    /// A bespoke layout (e.g. gizmo, grid, UI). Cached by `label` — labels must
+    /// A bespoke layout (e.g. gizmo, UI). Cached by `label` — labels must
     /// be unique + stable per distinct layout.
     Inline {
         /// Stable unique label = the inline layout's cache identity.

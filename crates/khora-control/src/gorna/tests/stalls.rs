@@ -80,7 +80,7 @@ impl Agent for StalledInItsReport {
 /// `Safety`, though nothing else about them asks for it.
 #[test]
 fn a_stalled_agent_is_logged_from_its_report() {
-    let agents: Vec<Arc<Mutex<dyn Agent>>> = ["renderer", "physics"]
+    let agents: Vec<Arc<HeldAgent>> = ["renderer", "physics"]
         .into_iter()
         .map(|name| {
             shared(StalledInItsReport {

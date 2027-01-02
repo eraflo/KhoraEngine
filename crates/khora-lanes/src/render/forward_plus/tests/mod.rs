@@ -21,25 +21,25 @@ mod tile_grid_edges;
 use super::tile_grid::TileGrid;
 use super::ForwardPlusGpuResources;
 use khora_core::math::Extent2D;
-use khora_core::renderer::api::command::{BindGroupId, BindGroupLayoutId};
+use khora_core::renderer::api::command::BindGroupLayoutId;
 use khora_core::renderer::api::resource::BufferId;
 use khora_core::renderer::{ForwardPlusTileConfig, TileSize};
-use khora_testkit::{FakeGpu, GpuKind};
+use khora_testkit::{FakeGpu, FakePipelines, GpuKind};
 
 /// Ids far above anything the GPU of a test hands out.
 const CULLING_LAYOUT: BindGroupLayoutId = BindGroupLayoutId(1_000_001);
 const CULLING_UNIFORMS: BufferId = BufferId(1_000_002);
 const LIGHTS: BufferId = BufferId(1_000_003);
 
-/// Returns the resources `on_gpu_init` leaves behind: everything the culling bind
-/// group needs except the light lists, whose size depends on the target.
+/// Returns the resources a prepare leaves behind: built on a GPU of their own, with no
+/// light lists yet, what the culling bind group binds named by the ids above.
 fn initialised_resources() -> ForwardPlusGpuResources {
-    ForwardPlusGpuResources {
-        culling_layout: Some(CULLING_LAYOUT),
-        culling_uniforms_buffer: Some(CULLING_UNIFORMS),
-        light_buffer: Some(LIGHTS),
-        ..Default::default()
-    }
+    let mut resources = ForwardPlusGpuResources::build(&FakeGpu::new(), &FakePipelines::default())
+        .expect("a healthy device builds them");
+    resources.culling_layout = CULLING_LAYOUT;
+    resources.culling_uniforms_buffer = CULLING_UNIFORMS;
+    resources.light_buffer = LIGHTS;
+    resources
 }
 
 fn config(tile_size: TileSize, max_lights_per_tile: u32) -> ForwardPlusTileConfig {
@@ -52,18 +52,6 @@ fn config(tile_size: TileSize, max_lights_per_tile: u32) -> ForwardPlusTileConfi
 
 fn grid(config: &ForwardPlusTileConfig, width: u32, height: u32) -> TileGrid {
     TileGrid::new(config, Extent2D { width, height })
-}
-
-/// Returns the light-list buffers and bind group the resources hold, as one value.
-fn held(
-    resources: &ForwardPlusGpuResources,
-) -> (Option<BufferId>, Option<BufferId>, Option<BindGroupId>, u32) {
-    (
-        resources.light_index_buffer,
-        resources.light_grid_buffer,
-        resources.culling_bind_group,
-        resources.tile_capacity,
-    )
 }
 
 /// Returns the bytes `buffer` was made with.

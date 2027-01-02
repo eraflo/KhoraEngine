@@ -12,23 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A load prepared off the frame and one prepared on it bring the same: the entities, what
-//! they hold, their hierarchy, their zones, and what queries yield, in the same order.
+//! A load brings the same whether its pages are built as it is prepared, its world knowing every
+//! component of the file, or as it commits, registering them: the entities, what they hold, their
+//! hierarchy, their zones, and what queries yield, in the same order.
 
 use std::collections::BTreeSet;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::ZoneId;
-use khora_data::ecs::{
-    AudioListener, EntityDirectory, Light, Name, Parent, SemanticDomain, Transform, Traveller,
-};
+use khora_data::ecs::{AudioListener, EntityDirectory, Light, Name, Parent, Transform, Traveller};
 use khora_data::scene::{
-    capture_save, compose, prepare, prepare_game, prepare_game_with, prepare_with,
-    prepare_zone_with, write_scene_file, NoLevels, NoStamps, Prepared, ZoneOpening,
+    capture_save, compose, prepare, prepare_game, prepare_zone_with, write_scene_file, NoLevels,
+    NoStamps, Prepared, ZoneOpening,
 };
 
-use super::declared_components::{assert_same_rows, declare, mood_fields, state_of};
-use super::sample::{sample_world, GUARD};
+use super::declared_components::{assert_same_rows, declare_behavior, state_of};
+use super::sample::{guard_fields, sample_world, GUARD};
 use super::*;
 
 /// Returns a world of every shape a load can have: markers, a hierarchy, several domains,
@@ -111,13 +110,15 @@ fn children(world: &World) -> BTreeMap<PersistentId, Vec<PersistentId>> {
 /// How a load is prepared and committed into a world.
 type Load<'l> = &'l dyn Fn(&mut World) -> Applied;
 
-/// Runs both loads, each into a world of its own, and fails unless they bring the same.
+/// Runs `load` in a world that declares the sample's components and in one that does not, and
+/// fails unless it brings the same.
 #[track_caller]
-fn assert_land_alike(what: &str, off_the_frame: Load<'_>, on_it: Load<'_>) {
+fn assert_lands_alike(what: &str, load: Load<'_>) {
     for occupied in [false, true] {
         let case = format!("{what}, occupied: {occupied}");
         let (mut world, mut twin) = (destination(occupied), destination(occupied));
-        let (applied, expected) = (off_the_frame(&mut world), on_it(&mut twin));
+        declare_behavior(&mut world, GUARD, "ai/guard.erg", guard_fields());
+        let (applied, expected) = (load(&mut world), load(&mut twin));
 
         assert_eq!(applied.report, expected.report, "{case}: the report");
         let ids = |applied: &Applied| -> Vec<PersistentId> {
@@ -145,7 +146,7 @@ fn land(world: &mut World, load: Prepared) -> Applied {
 }
 
 #[test]
-fn a_load_prepared_off_the_frame_lands_as_one_prepared_on_it() {
+fn a_scene_lands_alike_in_a_world_that_knows_its_components_or_not() {
     let source = every_shape();
     let record = scattered(&source);
     let holds = |id: &PersistentId| record.pages.iter().any(|page| page.rows.contains(id));
@@ -153,44 +154,32 @@ fn a_load_prepared_off_the_frame_lands_as_one_prepared_on_it() {
         record.entities.iter().any(|id| !holds(id)),
         "an entity of the record holds nothing"
     );
-    let off = |world: &mut World| {
-        let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-        let load = prepare_with(&catalog, hold, record.clone()).expect("prepares");
+    let load = |world: &mut World| {
+        let load = prepare(world, &record).expect("prepares");
         land(world, load)
     };
-    let on = |world: &mut World| {
-        let load = prepare(world, record.clone()).expect("prepares");
-        land(world, load)
-    };
-    assert_land_alike("a scene", &off, &on);
+    assert_lands_alike("a scene", &load);
 
     let mut world = World::new();
-    off(&mut world);
+    load(&mut world);
     assert_same_world(&source, &world, "against what was captured");
 }
 
 #[test]
-fn a_game_prepared_off_the_frame_lands_as_one_prepared_on_it() {
+fn a_game_lands_alike_in_a_world_that_knows_its_components_or_not() {
     let mut playing = every_shape();
     let base = capture_world(&playing).expect("captures");
     playing.spawn((Transform::identity(), Name::new("Made in play")));
     let save = capture_save(&playing, AssetUUID::new(), &base, &NoStamps).expect("saves");
     let record = compose(&base, &save, &NoStamps).expect("composes");
-    let off = |world: &mut World| {
-        let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-        let load = prepare_game_with(&catalog, hold, record.clone()).expect("prepares");
+    assert_lands_alike("a game", &|world| {
+        let load = prepare_game(world, &record).expect("prepares");
         land(world, load)
-    };
-    let on = |world: &mut World| {
-        let load = prepare_game(world, record.clone()).expect("prepares");
-        land(world, load)
-    };
-    assert_land_alike("a game", &off, &on);
+    });
 }
 
-/// An opening is prepared on the frame when the world's components changed since it was read.
 #[test]
-fn an_opening_prepared_off_the_frame_lands_as_one_prepared_on_it() {
+fn an_opening_lands_alike_in_a_world_that_knows_its_components_or_not() {
     let record = capture_world(&every_shape()).expect("captures");
     let file = write_scene_file(&record, &CompactEncoding).expect("encodes");
     let zone = ZoneId::named("the dungeon");
@@ -210,25 +199,14 @@ fn an_opening_prepared_off_the_frame_lands_as_one_prepared_on_it() {
         let (load, _) = prepare_zone_with(&catalog, hold, opening, &NoStamps).expect("prepares");
         load
     };
-    let change = |world: &mut World| {
-        declare(world, "Unrelated", SemanticDomain::Script, mood_fields());
-    };
-    let off = |world: &mut World| {
-        change(world);
+    let load = |world: &mut World| {
         let load = read(world);
-        assert!(load.is_current(world));
         land(world, load)
     };
-    let on = |world: &mut World| {
-        let load = read(world);
-        change(world);
-        assert!(!load.is_current(world));
-        land(world, load)
-    };
-    assert_land_alike("an opening", &off, &on);
+    assert_lands_alike("an opening", &load);
 
     let mut world = destination(true);
-    let applied = off(&mut world);
+    let applied = load(&mut world);
     for (_, entity) in applied.entities {
         let of = world.zone_of(entity);
         // The traveller of the level is let off: it is the game's.

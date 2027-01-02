@@ -119,11 +119,7 @@ impl World {
         for id in self.reserver.take_ready_beyond(wanted) {
             self.entities.release_reserved(id);
         }
-        let missing = wanted.saturating_sub(self.reserver.ready_len());
-        let recycled: Vec<EntityId> = (0..missing)
-            .map_while(|_| self.entities.reserve_recycled())
-            .collect();
-        self.reserver.refill(recycled);
+        self.ready_reservations(wanted);
     }
 
     /// Spawns `bundle` at `entity`, an id this world's reserver handed out.

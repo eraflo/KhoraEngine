@@ -15,8 +15,8 @@
 //! The families' places at a frame: the staged layers swapped in at the
 //! frame start, and the agents woken for the wakes their places gathered.
 
-use super::known::MetAgent;
 use super::panic_guard::run_guarded;
+use crate::held_agent::HeldAgent;
 use khora_core::gpu::GpuSetup;
 use khora_core::lane::{LaneBus, OutputDeck};
 use khora_core::renderer::traits::PipelineSystem;
@@ -29,14 +29,14 @@ use std::sync::Arc;
 /// it cannot keep.
 ///
 /// A layer that panics while released fails its own family's frame start, not the frame.
-pub(super) fn swap_layers(met: &[MetAgent], runtime: &Runtime) {
+pub(super) fn swap_layers(agents: &[Arc<HeldAgent>], runtime: &Runtime) {
     let mut gpu = gpu_of(runtime);
-    for (_, known) in met {
-        let swapped = run_guarded(known.id, || {
-            known.place.lock_recovered().start_frame(&mut gpu)
+    for held in agents {
+        let swapped = run_guarded(held.id, || {
+            held.place.lock_recovered().start_frame(&mut gpu)
         });
         if !swapped {
-            known.place.clear_poison();
+            held.place.clear_poison();
         }
     }
 }
@@ -45,10 +45,10 @@ pub(super) fn swap_layers(met: &[MetAgent], runtime: &Runtime) {
 ///
 /// Takes the agent's lock, then its place's: the one order both are ever taken in. Touches
 /// no world, and writes nothing a later agent reads.
-pub(super) fn wake_agents(met: &[MetAgent], runtime: &Arc<Runtime>, bus: &LaneBus) {
-    for (agent, known) in met {
-        let id = &known.id;
-        let why = known.place.lock_recovered().take_wakes();
+pub(super) fn wake_agents(agents: &[Arc<HeldAgent>], runtime: &Arc<Runtime>, bus: &LaneBus) {
+    for held in agents {
+        let id = &held.id;
+        let why = held.place.lock_recovered().take_wakes();
         if why.is_empty() {
             continue;
         }
@@ -56,7 +56,7 @@ pub(super) fn wake_agents(met: &[MetAgent], runtime: &Arc<Runtime>, bus: &LaneBu
         // so a panic there fails this family's wake, not the frame: its
         // installed layer runs on it as on any frame.
         let woken = run_guarded(*id, || {
-            let mut agent = agent.lock_recovered();
+            let mut agent = held.agent.lock_recovered();
             let permit = agent.contention();
             let mut scratch = OutputDeck::new();
             let mut context = EngineContext::for_agent(
@@ -66,16 +66,16 @@ pub(super) fn wake_agents(met: &[MetAgent], runtime: &Arc<Runtime>, bus: &LaneBu
                 &permit,
                 Some(*id),
             );
-            let mut place = known.place.lock_recovered();
+            let mut place = held.place.lock_recovered();
             agent.wake(&why, &mut place, &mut context);
         });
         if !woken {
-            agent.clear_poison();
-            known.place.clear_poison();
+            held.agent.clear_poison();
+            held.place.clear_poison();
             // Handed back, so the next event pass wakes the agent for them
             // again: a panic once is not a silent death, nor a lost
             // allocation.
-            let mut place = known.place.lock_recovered();
+            let mut place = held.place.lock_recovered();
             for wake in why {
                 place.raise(wake);
             }

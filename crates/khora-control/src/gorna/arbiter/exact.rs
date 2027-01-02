@@ -16,9 +16,9 @@
 //! node budget.
 
 use khora_core::agent::gorna::protocol::{DecidedBy, Rejected};
-use khora_core::lane::cost::{Cost, Device};
+use khora_core::lane::cost::Cost;
 
-use super::super::decide::{breach, busiest, fits_envelope, Bid, Plan, Round};
+use super::super::decide::{breach, fits_envelope, Bid, Plan, Round};
 use super::greedy::{over_ceiling, Greedy};
 use super::problem::{value, value_of, Problem};
 use super::{planned, Proposal, Proposer};
@@ -47,22 +47,13 @@ impl Default for Exact {
 }
 
 impl Exact {
-    /// Returns the plan the search finds for `round`, and the nodes it visited.
+    /// Returns the plan the search finds for `problem`, and the nodes it visited.
     ///
-    /// `bids` and `base` are as [`Proposer::propose`] takes them. Starting
-    /// from the greedy's plan, it never returns one of less weighed quality;
-    /// the plan found first is kept on equal worth.
-    pub(crate) fn search(
-        &self,
-        round: &Round<'_>,
-        bids: &[&Bid],
-        base: &[Plan],
-    ) -> (Proposal, u32) {
-        let seed = Greedy.propose(round, bids, base);
-        let problem = Problem::of(round, bids, base);
-        let refs = problem.refs();
-        let round = &problem.round(round);
-        let bids = refs.as_slice();
+    /// Starting from the greedy's plan, it never returns one of less weighed
+    /// quality; the plan found first is kept on equal worth.
+    pub(crate) fn search(&self, problem: &Problem<'_>) -> (Proposal, u32) {
+        let seed = Greedy.propose(problem);
+        let (round, bids, base) = (&problem.round, problem.bids.as_slice(), problem.base);
         let candidates: Vec<Vec<Candidate>> = bids
             .iter()
             .zip(base)
@@ -126,8 +117,8 @@ impl Proposer for Exact {
         DecidedBy::Exact
     }
 
-    fn propose(&self, round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> Proposal {
-        self.search(round, bids, base).0
+    fn propose(&self, problem: &Problem<'_>) -> Proposal {
+        self.search(problem).0
     }
 }
 
@@ -185,9 +176,9 @@ fn cheapest_base(bid: &Bid, plan: &Plan, candidates: &[Candidate]) -> bool {
 
 /// Returns whether `a` costs no more than `b` anywhere.
 fn no_more(a: &Cost, b: &Cost) -> bool {
-    Device::ALL.into_iter().all(|device| {
-        device.get(&a.time) <= device.get(&b.time) && device.get(&a.memory) <= device.get(&b.memory)
-    }) && a.transfer.cpu_to_gpu <= b.transfer.cpu_to_gpu
+    a.time.is_within(&b.time)
+        && a.memory.is_within(&b.memory)
+        && a.transfer.cpu_to_gpu <= b.transfer.cpu_to_gpu
         && a.transfer.gpu_to_cpu <= b.transfer.gpu_to_cpu
 }
 
@@ -272,7 +263,7 @@ fn refused_next_rows(round: &Round<'_>, bids: &[&Bid], plans: &[Plan]) -> Vec<Re
                 rows[a]
                     .quality
                     .total_cmp(&rows[b].quality)
-                    .then(busiest(&rows[a].cost.time).cmp(&busiest(&rows[b].cost.time)))
+                    .then(rows[a].cost.time.most().cmp(&rows[b].cost.time.most()))
             });
         let Some(next) = next else {
             continue;

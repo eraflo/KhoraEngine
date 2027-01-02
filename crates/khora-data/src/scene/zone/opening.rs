@@ -21,22 +21,18 @@ use khora_core::asset::AssetUUID;
 use khora_core::ecs::{PersistentId, ReservationHold, ZoneId};
 use khora_core::scene::SceneFile;
 
-use super::ZoneSheet;
+use super::{ZoneRead, ZoneSheet};
 use crate::ecs::EntityDirectory;
-use crate::scene::apply::{prepare_given, Source};
 use crate::scene::away::{LevelsToday, Place};
 use crate::scene::component_registration::Kept;
 use crate::scene::declared::described;
 use crate::scene::dormant::{lull, Needs};
-use crate::scene::elsewhere::{Elsewhere, SheetNames};
+use crate::scene::elsewhere::SheetNames;
 use crate::scene::entity_refs::named_outside;
 use crate::scene::lands::{Lands, Opening};
-use crate::scene::prepared::ZoneRead;
 use crate::scene::record::ReportEntry;
 use crate::scene::save::{digest_under, unfolded, wake_bodies};
-use crate::scene::session_only_read::SessionOnlyRead;
 use crate::scene::stamp::{is_there, missing_among, Without};
-use crate::scene::ties::Ties;
 use crate::scene::{
     about_what_loads, read_scene_file, Away, LevelSource, LoadCatalog, LoadFailure, Prepared,
     SaveRecord, SceneRecord, StampSource,
@@ -201,13 +197,13 @@ fn open(
     };
     caught_up.extend(party);
     let read = ZoneRead {
-        record: record.into(),
+        record,
         kept,
         sleepers: left.map(|left| left.sleepers().clone()),
         waiting,
         names,
     };
-    let mut prepared = prepare_among(catalog, hold, read, directory)?;
+    let mut prepared = read.prepare(catalog, hold, directory)?;
     prepared.away = caught_up;
     prepared.newcomers = newcomers;
     prepared.lands = Lands::Opening(Opening {
@@ -216,41 +212,6 @@ fn open(
         left: stayed,
     });
     Ok((prepared.built(catalog), report))
-}
-
-/// Prepares the load of `read`, a zone or a game.
-///
-/// Those of its sleepers it brings land under the ids they sleep under, and its values name the entities of
-/// `directory`.
-///
-/// # Errors
-///
-/// As [`prepare_zone_with`].
-pub(in crate::scene) fn prepare_among(
-    catalog: &LoadCatalog,
-    hold: ReservationHold,
-    read: ZoneRead,
-    directory: &EntityDirectory,
-) -> Result<Prepared, LoadFailure> {
-    let (sleepers, names) = (read.sleepers.as_ref(), Arc::clone(&read.names));
-    let waiting = read.waiting.iter().map(|id| {
-        let asleep = directory.entity(*id);
-        (asleep.unwrap_or_else(|| hold.reserve()), *id)
-    });
-    let waiting: Vec<_> = waiting.collect();
-    let elsewhere = Elsewhere::of(directory, sleepers, names).with_waiting(&waiting);
-    let ties = Ties {
-        given: elsewhere.asleep(&read.record.entities).collect(),
-        elsewhere: Some(&elsewhere),
-    };
-    let refused = SessionOnlyRead::Refused;
-    let mut prepared = prepare_given(catalog, hold, &read.record, read.kept, ties, refused)?;
-    prepared.named = elsewhere.into_named();
-    prepared.waiting = waiting;
-    prepared.woken = std::mem::take(&mut prepared.given);
-    prepared.wakes = sleepers.map(|sleepers| sleepers.number);
-    prepared.set_source(Source::Zone(read));
-    Ok(prepared)
 }
 
 /// Returns those the values of `record` name outside it whom `is_there` does not know, `names`

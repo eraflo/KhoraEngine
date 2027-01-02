@@ -219,7 +219,7 @@ fn the_governor_moves_again_only_once_an_epoch_lent_its_last_move() {
     }
     let lent: Vec<f64> = records(&dcc)
         .iter()
-        .map(|record| record.target.as_secs_f64() * 1_000.0)
+        .map(|record| record.decision.target.as_secs_f64() * 1_000.0)
         .collect();
     dcc.stop();
 
@@ -468,10 +468,10 @@ fn the_dcc_plans_its_rounds_on_the_frames_its_governor_keeps() {
         "the first epoch is decided after the tick read the twelve frames"
     );
     assert_eq!(
-        first.planning.margin,
+        first.decision.planning.margin,
         Duration::ZERO,
         "the first epoch is planned on the governor's samples, not the raw frames: {:?}",
-        first.planning
+        first.decision.planning
     );
 }
 

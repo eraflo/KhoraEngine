@@ -22,8 +22,8 @@ use khora_core::lane::work::Work;
 use khora_core::lane::Leases;
 use khora_macros::{LaneInputs, LaneOutputs};
 
-use super::work::catch_unit;
 use super::LoadingFamily;
+use khora_core::util::panics::caught;
 
 /// What indexing one project is priced at before any is measured: a walk of
 /// a few thousand files, the meshes among them read for their parts.
@@ -69,7 +69,7 @@ impl Work for IndexWork {
         let count = count.min(inputs.indexes.len());
         let indexes: Vec<_> = inputs.indexes.drain(..count).collect();
         for request in indexes {
-            let (indexed, lease) = catch_unit(|| inputs.indexing.index_leased(&request))
+            let (indexed, lease) = caught(|| inputs.indexing.index_leased(&request))
                 .unwrap_or_else(|why| {
                     let indexed = IndexedAssets {
                         ticket: request.ticket,

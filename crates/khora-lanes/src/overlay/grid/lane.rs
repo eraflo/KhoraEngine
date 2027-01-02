@@ -23,21 +23,23 @@ use khora_core::lane::io::{Target, TargetKey};
 use khora_core::lane::level::{Impact, Level};
 use khora_core::lane::LaneError;
 use khora_core::lane::{Lane, LaneReport};
-use khora_core::renderer::api::command::{
-    BindGroupLayoutEntry, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp,
+use khora_core::renderer::api::command::{LoadOp, RenderPassDescriptor};
+use khora_core::renderer::api::pipeline::{
+    LayoutKey, LayoutSpec, PipelineSpec, PrimitiveStateDescriptor, PrimitiveTopology,
+    RenderPipelineId,
 };
-use khora_core::renderer::api::pipeline::{PipelineSpec, RenderPipelineId};
 use khora_core::renderer::api::resource::{CameraUniformData, TextureViewId};
+use khora_core::renderer::api::shader::ShaderVariantKey;
 use khora_core::renderer::traits::{CommandEncoder, RenderPassError};
 use khora_data::render::{GridView, RenderWorld};
 use khora_macros::LaneInputs;
 
 use super::GridOutputs;
-use crate::render::util::Block;
-
-/// The cache label of the grid camera layout.
-const GRID_CAMERA_LAYOUT_LABEL: &str = "grid_camera_layout";
+use crate::render::recording::{scene_color, scene_depth};
+use crate::render::util::target_state::{
+    occluded_depth_state, scene_color_targets, scene_multisample,
+};
+use crate::render::util::{Block, TargetPipeline};
 
 /// What recording the grid's two triangles costs on the host.
 const RECORD_CPU: Duration = Duration::from_micros(15);
@@ -125,30 +127,22 @@ impl Lane for GridLane {
             Some(built) => built,
             empty => {
                 let layout = pipelines
-                    .inline_layout(device, GRID_CAMERA_LAYOUT_LABEL, &camera_layout_entries())
+                    .layout(device, LayoutKey::Camera, &ShaderVariantKey::empty())
                     .map_err(|error| LaneError::InitializationFailed(Box::new(error)))?;
                 let camera = Block::camera(device, layout, "grid_camera")
                     .map_err(|error| LaneError::InitializationFailed(Box::new(error)))?;
                 empty.insert(GridGpu {
                     camera,
-                    pipeline: None,
+                    pipeline: TargetPipeline::default(),
                 })
             }
         };
         self.levels[0].memory.gpu = built.camera.size;
         let wanted = key.filter(|key| key.depth.is_some());
-        if built.pipeline.map(|(built_for, _)| built_for) != wanted {
-            built.pipeline = match wanted {
-                Some(key) => Some((
-                    key,
-                    pipelines
-                        .pipeline(device, &grid_pipeline_spec(key))
-                        .map_err(|error| LaneError::InitializationFailed(Box::new(error)))?,
-                )),
-                None => None,
-            };
-        }
-        Ok(())
+        built
+            .pipeline
+            .retarget(device, pipelines, wanted, grid_pipeline_spec)
+            .map_err(|error| LaneError::InitializationFailed(Box::new(error)))
     }
 
     /// Draws the grid when the host enabled it, the world has a camera and
@@ -171,7 +165,7 @@ impl Lane for GridLane {
         let Some(view) = inputs.render_world.views.first() else {
             return Ok(done);
         };
-        let (Some(depth), Some((_, pipeline))) = (inputs.target.depth, built.pipeline) else {
+        let (Some(depth), Some(pipeline)) = (inputs.target.depth, built.pipeline.get()) else {
             return Ok(done);
         };
         built
@@ -199,9 +193,8 @@ impl Lane for GridLane {
 #[derive(Debug)]
 struct GridGpu {
     camera: Block,
-    /// The pipeline and the target it was built for; `None` for a target
-    /// without depth, which the grid cannot test against.
-    pipeline: Option<(TargetKey, RenderPipelineId)>,
+    /// None for a target without depth, which the grid cannot test against.
+    pipeline: TargetPipeline,
 }
 
 /// What the grid lane reads each frame: whether the host shows the grid, the
@@ -219,56 +212,15 @@ pub struct GridInputs<'f> {
     pub target: Target,
 }
 
-/// Returns the group-0 camera layout: a single uniform buffer (vertex + fragment).
-fn camera_layout_entries() -> Vec<BindGroupLayoutEntry> {
-    crate::render::util::single_uniform_layout(
-        khora_core::renderer::api::util::ShaderStageFlags::VERTEX
-            | khora_core::renderer::api::util::ShaderStageFlags::FRAGMENT,
-        false,
-    )
-}
-
 /// Returns the grid's pipeline for a target of `key`'s formats.
 ///
-/// Alpha-blended, depth-tested (`LessEqual`) against the scene, whose depth it
-/// never writes.
+/// Alpha-blended, so the antialiased lines fade against the scene, and occluded by it.
 fn grid_pipeline_spec(key: TargetKey) -> PipelineSpec {
-    use khora_core::renderer::api::pipeline::enums::{
-        BlendFactor, BlendOperation, CompareFunction, PrimitiveTopology,
-    };
-    use khora_core::renderer::api::pipeline::state::{
-        BlendComponentDescriptor, BlendStateDescriptor, ColorWrites, DepthBiasState,
-        StencilFaceState,
-    };
-    use khora_core::renderer::api::pipeline::{
-        ColorTargetStateDescriptor, DepthStencilStateDescriptor, LayoutSpec,
-        MultisampleStateDescriptor, PrimitiveStateDescriptor,
-    };
-    use khora_core::renderer::api::shader::ShaderVariantKey;
-    use std::borrow::Cow;
-
-    // Alpha blend — antialiased grid lines fade against the scene.
-    let blend = BlendStateDescriptor {
-        color: BlendComponentDescriptor {
-            src_factor: BlendFactor::SrcAlpha,
-            dst_factor: BlendFactor::OneMinusSrcAlpha,
-            operation: BlendOperation::Add,
-        },
-        alpha: BlendComponentDescriptor {
-            src_factor: BlendFactor::One,
-            dst_factor: BlendFactor::OneMinusSrcAlpha,
-            operation: BlendOperation::Add,
-        },
-    };
-
     PipelineSpec {
         label: "Grid Pipeline",
         shader: "khora::pipelines::grid",
         variant: ShaderVariantKey::empty(),
-        bind_group_layouts: vec![LayoutSpec::Inline {
-            label: GRID_CAMERA_LAYOUT_LABEL,
-            entries: Cow::Owned(camera_layout_entries()),
-        }],
+        bind_group_layouts: vec![LayoutSpec::Named(LayoutKey::Camera)],
         vertex_buffers: vec![],
         vs_entry: "vs_main",
         fs_entry: Some("fs_main"),
@@ -276,29 +228,11 @@ fn grid_pipeline_spec(key: TargetKey) -> PipelineSpec {
             topology: PrimitiveTopology::TriangleList,
             ..Default::default()
         },
-        // The grid fragment shader writes `@builtin(frag_depth)` so the
-        // LessEqual test against the scene lets closer geometry occlude it;
-        // the pass only reads the depth, so the pipeline never writes it.
-        depth_stencil: key.depth.map(|format| DepthStencilStateDescriptor {
-            format,
-            depth_write_enabled: false,
-            depth_compare: CompareFunction::LessEqual,
-            stencil_front: StencilFaceState::default(),
-            stencil_back: StencilFaceState::default(),
-            stencil_read_mask: 0,
-            stencil_write_mask: 0,
-            bias: DepthBiasState::default(),
-        }),
-        color_targets: vec![ColorTargetStateDescriptor {
-            format: key.color,
-            blend: Some(blend),
-            write_mask: ColorWrites::ALL,
-        }],
-        multisample: MultisampleStateDescriptor {
-            count: crate::render::util::sample_count(key.samples),
-            mask: !0,
-            alpha_to_coverage_enabled: false,
-        },
+        // The fragment shader writes `@builtin(frag_depth)`: closer geometry
+        // occludes each pixel of the ground.
+        depth_stencil: occluded_depth_state(key),
+        color_targets: scene_color_targets(key, true),
+        multisample: scene_multisample(key),
     }
 }
 
@@ -314,28 +248,10 @@ fn draw_grid(
     pipeline: RenderPipelineId,
     built: &GridGpu,
 ) -> Result<(), RenderPassError> {
-    let color_attachment = RenderPassColorAttachment {
-        view: &color,
-        resolve_target: None,
-        ops: Operations {
-            load: LoadOp::Load,
-            store: StoreOp::Store,
-        },
-        base_array_layer: 0,
-        base_mip_level: 0,
-    };
     let pass_desc = RenderPassDescriptor {
         label: Some("Grid Overlay Pass"),
-        color_attachments: &[color_attachment],
-        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-            view: &depth,
-            depth_ops: Some(Operations {
-                load: LoadOp::Load,
-                store: StoreOp::Store,
-            }),
-            stencil_ops: None,
-            base_array_layer: 0,
-        }),
+        color_attachments: &[scene_color(&color, LoadOp::Load)],
+        depth_stencil_attachment: Some(scene_depth(&depth, LoadOp::Load)),
     };
     let mut pass = encoder.begin_render_pass(&pass_desc)?;
     pass.set_pipeline(&pipeline);

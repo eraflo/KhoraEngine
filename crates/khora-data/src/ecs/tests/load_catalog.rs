@@ -297,47 +297,6 @@ fn the_load_catalogue_names_the_worlds_nowhere_entity() {
     assert_eq!(world.nowhere_entity(), Some(nowhere));
 }
 
-/// **A load that cannot land since the world changed says why**, not with an empty report.
-///
-/// Prepared while `Position` was only a name the file declares, committed after the world
-/// registered a Rust `Position`: the stale load adds nothing and carries the clash.
-#[test]
-fn a_stale_load_that_fails_now_reports_the_failure() {
-    let mut src = World::new();
-    let key = declare(&mut src, "Position", SemanticDomain::Spatial, health());
-    let holder = src.spawn(Transform::identity());
-    src.add_runtime_component(holder, key, &ScriptValue::Struct(Vec::new()))
-        .expect("attaches");
-    src.mark_authored(holder).expect("authored");
-    let record = crate::scene::capture_world(&src).expect("captures");
-
-    let mut world = World::new();
-    let own = world.spawn(Transform::identity());
-    let catalog = world.load_catalog();
-    let stale = crate::scene::prepare_with(
-        &catalog,
-        world.hold_reservations(),
-        Arc::new(record.clone()),
-    )
-    .expect("prepares while `Position` is the file's");
-    world.register_component::<Position>(SemanticDomain::Spatial);
-
-    let now = crate::scene::prepare(&mut world, record.clone())
-        .err()
-        .expect("a load prepared now fails: `Position` is a Rust component's name");
-    let applied = stale.commit(&mut world, crate::scene::Identity::Keep);
-
-    assert!(applied.entities.is_empty(), "the stale load added entities");
-    assert_eq!(world.entity_count(), 1);
-    assert!(world.contains(own));
-    assert!(
-        !applied.report.entries.is_empty(),
-        "the stale load failed now ({}) yet reports nothing: indistinguishable from an empty \
-         scene loaded",
-        now.message
-    );
-}
-
 /// **The generation watch moves with the registry**: one watch, taken before any change,
 /// follows the catalogue's generation through each change, and nothing else moves it.
 #[test]

@@ -217,7 +217,7 @@ fn a_game_save_keeps_the_markers_changed_since_its_scene() {
     }
     let mut dst = World::new();
     let prepared = compose(&base, &save, &NoStamps)
-        .and_then(|record| prepare_game(&mut dst, record))
+        .and_then(|record| prepare_game(&mut dst, &record))
         .expect("the game loads");
     prepared.commit(&mut dst, Identity::Keep);
     assert_marked(&dst, &expected, "the game loaded");
@@ -335,7 +335,7 @@ fn a_stamp_and_a_game_load_after_their_marker_changed_domain() {
         assert!(world.despawn(*entity));
     }
     let prepared = compose(&base, &save, &NoStamps)
-        .and_then(|record| prepare_game(&mut world, record))
+        .and_then(|record| prepare_game(&mut world, &record))
         .expect("the game loads");
     prepared.commit(&mut world, Identity::Keep);
     assert_marked(&world, &expected, "the game loaded");

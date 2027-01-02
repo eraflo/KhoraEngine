@@ -20,7 +20,7 @@ use crate::gorna::arbiter::Arbiter;
 use crate::gorna::cost_book::{planned_factor, CostBook, CostBookConfig};
 use crate::gorna::planning::{z_of, PlanningConfig};
 use khora_core::agent::gorna::protocol::Trigger;
-use khora_core::agent::gorna::Correction;
+use khora_core::agent::gorna::{Correction, Planning};
 use khora_core::lane::cost::PerLink;
 
 use StrategyId::{Balanced, HighPerformance, LowPower};
@@ -681,10 +681,10 @@ fn an_uncertain_row_is_planned_with_caution() {
         Ask::of(9.0, Trigger::Refresh).run(arbitrator, &[agent])
     };
     let spread_of = |arbitrator: &GornaArbitrator, row: StrategyId| {
-        (arbitrator.corrections().iter())
+        (decided(arbitrator).corrections.iter())
             .find(|(agent, id, _)| *agent == ASH && *id == row)
             .map(|(_, _, correction)| correction.spread)
-            .unwrap_or_else(|| panic!("{row:?} in {:?}", arbitrator.corrections()))
+            .unwrap_or_else(|| panic!("{row:?} in {:?}", decided(arbitrator).corrections))
     };
 
     let mut uncertain = arbitrator();
@@ -692,7 +692,7 @@ fn an_uncertain_row_is_planned_with_caution() {
     teach_widely_spread(&mut uncertain, "ash", HighPerformance, 6_000);
     let held = round(&mut uncertain, &rows);
 
-    let caution = uncertain.planning().caution;
+    let caution = decided(&uncertain).planning.caution;
     assert!(
         (caution - z_of(PlanningConfig::default().risk)).abs() < 1e-12,
         "the round plans z of its risk: {caution}"
@@ -700,7 +700,7 @@ fn an_uncertain_row_is_planned_with_caution() {
     assert!(
         spread_of(&uncertain, HighPerformance) > 0.4,
         "runs of 0.4 and 1.6 times the quote spread widely: {:?}",
-        uncertain.corrections()
+        decided(&uncertain).corrections
     );
     assert_eq!(
         chosen_on_quotes(&rows, &lent_to(&held, "ash")),
@@ -716,7 +716,7 @@ fn an_uncertain_row_is_planned_with_caution() {
     assert!(
         spread_of(&steady, HighPerformance) < 0.1,
         "sixty runs alike narrow it: {:?}",
-        steady.corrections()
+        decided(&steady).corrections
     );
     assert_eq!(
         chosen_on_quotes(&rows, &lent_to(&taken, "ash")),
@@ -730,7 +730,7 @@ fn an_uncertain_row_is_planned_with_caution() {
     assert!(
         spread_of(&floor_only, LowPower) > 0.4,
         "{:?}",
-        floor_only.corrections()
+        decided(&floor_only).corrections
     );
     assert_ne!(
         floor.trigger,
@@ -769,8 +769,8 @@ fn an_envelope_is_lent_in_the_agents_quoted_units() {
 
     let allocation = Ask::of(12.0, Trigger::Refresh).run(&mut arbitrator, &[agent]);
 
-    let caution = arbitrator.planning().caution;
-    let corrections = arbitrator.corrections().to_vec();
+    let caution = decided(&arbitrator).planning.caution;
+    let corrections = decided(&arbitrator).corrections.to_vec();
     assert_eq!(corrections.len(), 3, "every row offered: {corrections:?}");
     let planned_factor = |row: StrategyId| {
         (corrections.iter())
@@ -811,13 +811,13 @@ fn an_envelope_is_lent_in_the_agents_quoted_units() {
     let decision = Arbiter::default().decide(&Round {
         epoch: allocation.epoch,
         trigger: Trigger::Refresh,
-        target: arbitrator.target(),
+        target: decided(&arbitrator).target,
         memory: arbitrator.memory(),
         link_rate: PerLink::default(),
         waves: &[],
         background: &[],
         bids: &bids,
-        planning: arbitrator.planning().clone(),
+        planning: decided(&arbitrator).planning.clone(),
     });
     assert_eq!(decision.rows, vec![(ASH, Balanced)], "{:?}", decision.why);
     let in_real_time = lent_to(&decision.allocation, "ash").time.cpu;
@@ -1031,7 +1031,7 @@ fn a_bad_first_measure_does_not_hold_a_row_back_for_ever() {
         chosen_on_quotes(&rows, &lent_to(&first, "ash")),
         LowPower,
         "`Balanced` still reads far above ×20: {:?}",
-        arbitrator.corrections()
+        decided(&arbitrator).corrections
     );
 
     for _ in 0..9 {
@@ -1042,7 +1042,7 @@ fn a_bad_first_measure_does_not_hold_a_row_back_for_ever() {
         chosen_on_quotes(&rows, &lent_to(&later, "ash")),
         Balanced,
         "`Balanced` relaxed toward the floor's ×20: {:?}",
-        arbitrator.corrections()
+        decided(&arbitrator).corrections
     );
 }
 

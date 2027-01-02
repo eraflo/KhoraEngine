@@ -17,10 +17,10 @@
 use super::Policies;
 use crate::analysis::AnalysisReport;
 use crate::dcc_context::DccContext;
+use crate::held_agent::HeldAgent;
 use khora_core::agent::gorna::protocol::Trigger;
 use khora_core::agent::gorna::AgentId;
-use khora_core::agent::Agent;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// All a round reads beyond what the arbitrator learnt between rounds.
@@ -35,7 +35,7 @@ pub struct RoundRequest<'a> {
     /// What opens the round.
     pub trigger: Trigger,
     /// The agents asked for an offer.
-    pub agents: &'a [Arc<Mutex<dyn Agent>>],
+    pub agents: &'a [Arc<HeldAgent>],
     /// The developer's modes and hints.
     pub policies: &'a Policies,
     /// The agents run side by side, by wave: a wave costs its slowest member.

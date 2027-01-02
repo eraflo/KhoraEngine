@@ -23,7 +23,7 @@ use super::*;
 use crate::ecs::tests::runtime_components::declare;
 use crate::ecs::{FieldKind, PackedField};
 use crate::scene::record::ReportKind;
-use crate::scene::{prepare_game_with, Applied};
+use crate::scene::Applied;
 
 thread_local! {
     /// How many drops of a [`Glass`] succeed before one panics.
@@ -106,18 +106,14 @@ fn declaring() -> World {
     world
 }
 
-/// Whichever way it was prepared: a scene, a game or an opening.
+/// Whichever way it was prepared: a scene or an opening.
 #[test]
 fn a_built_load_for_another_world_adds_nothing() {
     let source = declaring();
     let level = capture_world(&source).expect("captures");
     drop(source);
-    let ways: [(&str, Preparer<'_>); 3] = [
+    let ways: [(&str, Preparer<'_>); 2] = [
         ("a scene", &|world| prepared(world, &level, None)),
-        ("a game", &|world| {
-            let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-            prepare_game_with(&catalog, hold, level.clone()).expect("prepares")
-        }),
         ("an opening", &|world| {
             prepared(world, &level, Some(zone(1)))
         }),

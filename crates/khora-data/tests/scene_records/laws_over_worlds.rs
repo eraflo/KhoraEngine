@@ -125,7 +125,7 @@ fn loaded(level: &SceneRecord, save: &SaveRecord, library: &Library) -> (World, 
     let (record, report) = compose_reporting(level, save, library)
         .unwrap_or_else(|e| panic!("the game does not compose: {e}"));
     let mut world = World::new();
-    prepare_game(&mut world, record)
+    prepare_game(&mut world, &record)
         .unwrap_or_else(|e| panic!("the game does not load: {e}"))
         .commit(&mut world, Identity::Keep);
     (world, report)

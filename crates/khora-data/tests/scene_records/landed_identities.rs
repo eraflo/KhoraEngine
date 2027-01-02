@@ -78,10 +78,10 @@ pub(super) fn both_ways() -> [(&'static str, Preparer); 2] {
     [
         ("off the frame", |world, record| {
             let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-            prepare_with(&catalog, hold, record.clone()).expect("prepares")
+            prepare_with(&catalog, hold, record).expect("prepares")
         }),
         ("on the frame", |world, record| {
-            prepare(world, record.clone()).expect("prepares")
+            prepare(world, record).expect("prepares")
         }),
     ]
 }

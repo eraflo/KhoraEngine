@@ -57,7 +57,7 @@ use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, Refile, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::saving::GameSaveRequest;
-use khora_data::scene::{FollowRequest, NoStamps};
+use khora_data::scene::{FollowRequest, LoadFailure, NoStamps};
 use khora_lanes::loading::{PacedLane, RushLane};
 use khora_script::reload::ScriptReload;
 use khora_script::toolchain::{
@@ -278,7 +278,13 @@ impl SceneLoading for FakeLoading {
         let prepared = PreparedLoad {
             ticket: request.ticket,
             replaces: matches!(request.kind, LoadKind::Replace(_)),
-            outcome: Err(format!("load {} prepared by the fake", request.ticket.0)),
+            outcome: Err(LoadFailure::new(format!(
+                "load {} prepared by the fake",
+                request.ticket.0
+            ))
+            .into()),
+            read_at: 0,
+            without: Vec::new(),
             refile: Some(Refile {
                 requests: self.requests.clone(),
                 request,

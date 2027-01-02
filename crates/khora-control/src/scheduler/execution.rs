@@ -15,11 +15,11 @@
 //! Running one phase's agents, wave by wave: a wave of one inline, a larger
 //! wave on the worker pool.
 
-use super::known::Known;
 use super::panic_guard::{outcome_of, recover, run_guarded, settle_deck};
 use super::pooled_run::PooledRun;
 use super::waves::{build_wave_metas, check_wave_disjoint, partition_waves};
 use super::{are_hard_dependencies_completed, AgentSelection, ExecutionScheduler};
+use crate::held_agent::HeldAgent;
 use khora_core::agent::completion::{AgentCompletionMap, CompletionOutcome};
 use khora_core::agent::gorna::protocol::Report;
 use khora_core::agent::gorna::AgentId;
@@ -55,15 +55,14 @@ impl ExecutionScheduler {
         selection: AgentSelection,
         run: &mut FrameRun<'_>,
     ) {
-        self.roster
-            .refresh(&self.registry, &self.known, run.inactive);
+        self.roster.refresh(&self.registry, run.inactive);
         self.roster.prepare(phase);
-        let met = Arc::clone(self.roster.met());
+        let held = Arc::clone(self.roster.agents());
         let order = self.roster.order(phase, selection, &self.clocks);
         if order.is_empty() {
             return;
         }
-        let agents: Vec<&Known> = order.iter().map(|&i| &met[i].1).collect();
+        let agents: Vec<&HeldAgent> = order.iter().map(|&i| &*held[i]).collect();
         self.execute_agents(&agents, run);
     }
 
@@ -73,7 +72,7 @@ impl ExecutionScheduler {
     /// frame's deck; a larger wave's members run on the worker pool into private deck
     /// shards, folded back in wave order so the outputs stay deterministic. See the book:
     /// concepts/agents-and-lanes.md, "What an agent declares".
-    fn execute_agents(&self, agents: &[&Known], run: &mut FrameRun<'_>) {
+    fn execute_agents(&self, agents: &[&HeldAgent], run: &mut FrameRun<'_>) {
         let (runtime, completion_map, bus) = (run.runtime, run.completion_map, run.bus);
         let deck = &mut *run.deck;
         // The inline path only needs a shared `&LaneBus`; the pool jobs clone

@@ -26,11 +26,11 @@ use khora_data::ecs::World;
 use khora_data::scene::record::{LoadReport, ReportEntry};
 use khora_data::scene::StampAsset;
 use khora_data::scene::{
-    capture_world_reporting, collapse_reporting, expand_reporting, prepare, prepare_save_with,
-    prepare_with, read_into, read_scene_file, write_game, write_scene_file, CompactEncoding,
-    GameToOpen, GameToSave, GameZones, Identity, LoadCatalog, LoadFailure, MsgPackEncoding,
-    NoLevels, NoStamps, Prepared, SaveError, SaveFile, SaveOpenError, SceneEncoding,
-    SceneFileReadError, SceneRecord, SectionUnread, StampSource, TextEncoding,
+    capture_world_reporting, collapse_reporting, expand_reporting, prepare_save_with, prepare_with,
+    read_into, read_scene_file, write_game, write_scene_file, CompactEncoding, GameToOpen,
+    GameToSave, GameZones, Identity, LoadCatalog, LoadFailure, MsgPackEncoding, NoLevels, NoStamps,
+    Prepared, SaveError, SaveFile, SceneEncoding, SceneFileReadError, SceneLoadError, SceneRecord,
+    SectionUnread, StampSource, TextEncoding,
 };
 
 pub use super::asset_stamps::AssetStamps;
@@ -83,6 +83,17 @@ impl SerializationServiceError {
         match self {
             Self::LoadFailed(failure) => &failure.missing,
             _ => &[],
+        }
+    }
+}
+
+impl From<SceneLoadError> for SerializationServiceError {
+    fn from(error: SceneLoadError) -> Self {
+        match error {
+            SceneLoadError::Read(error) => Self::ReadFailed(error),
+            SceneLoadError::OtherLevel { saved, loaded } => Self::OtherLevel { saved, loaded },
+            SceneLoadError::Load(failure) => Self::LoadFailed(failure),
+            SceneLoadError::Section(unread) => Self::SectionUnread(unread),
         }
     }
 }
@@ -227,71 +238,28 @@ impl SerializationService {
             .map_err(|error| SerializationServiceError::SaveFailed(SaveError::Encoding(error.0)))
     }
 
-    /// Reads and stages the scene `file` holds, in the encoding its header names, adding nothing.
-    fn prepare_file(
-        file: &SceneFile,
-        world: &mut World,
-        stamps: &dyn StampSource,
-    ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
-        let record = read_scene_file(file).map_err(SerializationServiceError::ReadFailed)?;
-        let (record, mut left_out) = read_into(&world.load_catalog(), record);
-        let (record, expansion) = Self::expanded(record, stamps)?;
-        left_out.extend(expansion);
-        prepare(world, record)
-            .map(|prepared| (prepared, left_out))
-            .map_err(SerializationServiceError::LoadFailed)
-    }
-
-    /// Prepares as `prepare_file` without the world, on any thread.
+    /// Reads and stages the scene `file` holds, in the encoding its header names, on any thread.
     ///
     /// What it reads of the world is `catalog`; the ids it reserves are held by
     /// `hold` until the load is committed, abandoned or dropped.
     ///
     /// # Errors
     ///
-    /// [`SerializationServiceError::ReadFailed`] when `file` cannot be read, and
-    /// [`SerializationServiceError::LoadFailed`] when its stamps cannot be
-    /// expanded or the record does not fit `catalog`.
-    pub(crate) fn prepare_file_with(
+    /// When `file` cannot be read, its stamps cannot be expanded, or the record does not fit
+    /// `catalog`.
+    pub(crate) fn prepare_file(
         file: &SceneFile,
         catalog: &LoadCatalog,
         hold: ReservationHold,
         stamps: &dyn StampSource,
-    ) -> Result<(Prepared, Vec<ReportEntry>), SerializationServiceError> {
-        let record = read_scene_file(file).map_err(SerializationServiceError::ReadFailed)?;
-        let (record, mut left_out) = read_into(catalog, record);
-        let (record, expansion) = Self::expanded(record, stamps)?;
-        left_out.extend(expansion);
-        prepare_with(catalog, hold, record)
-            .map(|prepared| (prepared, left_out))
-            .map_err(SerializationServiceError::LoadFailed)
-    }
-
-    /// Prepares the game `game` holds without the world, on any thread, and returns its zones.
-    ///
-    /// Read against `catalog`, its ids held by `hold`; returns what reading,
-    /// expanding and merging adapted too.
-    ///
-    /// # Errors
-    ///
-    /// [`SerializationServiceError::ReadFailed`] when a file cannot be read,
-    /// [`SerializationServiceError::OtherLevel`] when the save was not taken against
-    /// the level given, and [`SerializationServiceError::LoadFailed`] when the stamps or the
-    /// level of a zone cannot be read, the save does not merge, or the result does not fit
-    /// `catalog`.
-    pub(crate) fn prepare_save(
-        game: GameToOpen<'_>,
-        catalog: &LoadCatalog,
-        hold: ReservationHold,
-        stamps: &dyn StampSource,
-    ) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SerializationServiceError> {
-        prepare_save_with(catalog, hold, game, stamps).map_err(|error| match error {
-            SaveOpenError::Read(error) => SerializationServiceError::ReadFailed(error),
-            SaveOpenError::OtherLevel { saved, loaded } => {
-                SerializationServiceError::OtherLevel { saved, loaded }
-            }
-            SaveOpenError::Load(failure) => SerializationServiceError::LoadFailed(failure),
-        })
+    ) -> Result<(Prepared, Vec<ReportEntry>), SceneLoadError> {
+        let (mut record, mut left_out) = read_into(catalog, read_scene_file(file)?);
+        if !record.imprints.is_empty() {
+            let (expanded, expansion) = expand_reporting(&record, stamps)?;
+            record = expanded;
+            left_out.extend(expansion);
+        }
+        Ok((prepare_with(catalog, hold, &record)?, left_out))
     }
 
     /// Writes `game` for `goal`, and returns what the save left out.
@@ -309,17 +277,6 @@ impl SerializationService {
             SaveError::Level(error) => SerializationServiceError::ReadFailed(error),
             error => SerializationServiceError::SaveFailed(error),
         })
-    }
-
-    /// Returns `record` with its imprints expanded, and what their merges left out.
-    fn expanded(
-        record: SceneRecord,
-        stamps: &dyn StampSource,
-    ) -> Result<(SceneRecord, Vec<ReportEntry>), SerializationServiceError> {
-        if record.imprints.is_empty() {
-            return Ok((record, Vec::new()));
-        }
-        expand_reporting(&record, stamps).map_err(SerializationServiceError::LoadFailed)
     }
 
     /// Brings the scene `file` holds into `world`, beside what is already there.
@@ -346,7 +303,8 @@ impl SerializationService {
         world: &mut World,
         stamps: &dyn StampSource,
     ) -> Result<LoadReport, SerializationServiceError> {
-        let (prepared, left_out) = Self::prepare_file(file, world, stamps)?;
+        let (catalog, hold) = (world.load_catalog(), world.hold_freed());
+        let (prepared, left_out) = Self::prepare_file(file, &catalog, hold, stamps)?;
         let mut report = prepared.commit(world, Identity::Keep).report;
         report.entries.extend(left_out);
         Ok(report)
@@ -379,7 +337,8 @@ impl SerializationService {
         world: &mut World,
         stamps: &dyn StampSource,
     ) -> Result<LoadReport, SerializationServiceError> {
-        let (prepared, left_out) = Self::prepare_file(file, world, stamps)?;
+        let (catalog, hold) = (world.load_catalog(), world.hold_freed());
+        let (prepared, left_out) = Self::prepare_file(file, &catalog, hold, stamps)?;
         let mut report = Self::replace_with(prepared, world);
         report.entries.extend(left_out);
         Ok(report)
@@ -465,8 +424,8 @@ impl SerializationService {
             without: &[],
         };
         let (catalog, hold) = (world.load_catalog(), world.hold_freed());
-        let prepared = Self::prepare_save(game, &catalog, hold, self.stamps())?;
-        let (prepared, left_out, zones) = prepared;
+        let read = prepare_save_with(&catalog, hold, game, self.stamps())?;
+        let (prepared, left_out, zones) = read;
         if !(zones.open.is_empty() && zones.closed.is_empty()) {
             let failure = LoadFailure::new("the game opened zones: a SceneLoadHub loads it");
             return Err(SerializationServiceError::LoadFailed(failure));
@@ -636,19 +595,19 @@ mod tests {
             without: &[],
         };
         let hold = world.hold_freed();
-        let refused = SerializationService::prepare_save(over(other), &catalog, hold, &NoStamps);
+        let refused = prepare_save_with(&catalog, hold, over(other), &NoStamps);
         match refused {
-            Err(SerializationServiceError::OtherLevel { saved, loaded }) => {
+            Err(SceneLoadError::OtherLevel { saved, loaded }) => {
                 assert_eq!((saved, loaded), (Some(level), Some(other)));
             }
-            Err(refusal) => panic!("refused for another reason: {refusal}"),
+            Err(refusal) => panic!("refused for another reason: {refusal:?}"),
             Ok(_) => panic!("a save of another level was prepared"),
         }
         assert_eq!(names(&world), ["Kept"]);
         assert_eq!(world.spawn(Transform::identity()).index, gone.index);
 
         let hold = world.hold_reservations();
-        let prepared = SerializationService::prepare_save(over(level), &catalog, hold, &NoStamps);
+        let prepared = prepare_save_with(&catalog, hold, over(level), &NoStamps);
         assert!(prepared.is_ok(), "refused over its own level");
     }
 

@@ -21,7 +21,9 @@ use khora_core::ecs::ZoneId;
 use khora_core::lane::{OutputDeck, Reserve, Staged};
 use khora_core::Runtime;
 use khora_data::ecs::{DataSystemRegistration, SystemContext, TickPhase, World};
-use khora_data::scene::loading::{LoadKind, LoadTicket, PreparedLoad, SceneLoadRequest};
+use khora_data::scene::loading::{
+    LoadKind, LoadTicket, PreparedLoad, ReadLoad, ReadZones, SceneLoadRequest,
+};
 use khora_data::scene::record::LoadReport;
 use khora_data::scene::{Identity, LoadFailure};
 
@@ -90,7 +92,7 @@ pub(crate) fn land_in_turn(
                 hub.land(ticket, outcome);
             }
             None => {
-                hub.wait_again(turn);
+                drop(hub.wait(turn));
                 break;
             }
         }
@@ -110,61 +112,61 @@ fn land(
     world: &mut World,
     hub: &SceneLoadHub,
 ) -> Option<(LoadTicket, LoadOutcome)> {
-    let ticket = load.ticket;
-    let zone = load
-        .refile
-        .as_ref()
-        .and_then(|refile| zone_of(&refile.request));
+    let (ticket, zones) = (load.ticket, hub.zones());
+    let refile = load.refile.as_ref();
+    let zone = refile.and_then(|refile| zone_of(&refile.request));
     if let Some(zone) = zone {
-        let zones = hub.zones();
         if zones.opening(zone) != Some(ticket) {
-            let message =
-                "the zone is there already, is kept over another level, or was not asked for"
-                    .to_owned();
-            return Some((ticket, Err(load_failed(message))));
+            let failure = LoadFailure::new(
+                "the zone is there already, is kept over another level, or was not asked for",
+            );
+            return Some((ticket, Err(SerializationServiceError::LoadFailed(failure))));
         }
         if load.outcome.is_ok() && zones.put_back_whole(world, zone, hub.revisions()) {
             return Some((ticket, Ok(LoadReport::default())));
         }
-        if load.outcome.is_err() && !zones.is_refused_for_good(zone) {
-            hub.take_refusal(ticket);
+        // What it lacked may be accepted since.
+        if load.outcome.is_err() && !zones.is_without(&load.without) {
             load.abandon();
             return None;
         }
         zones.meet(world);
     }
-    let (prepared, left_out) = match load.outcome {
-        Ok(prepared) => prepared,
-        Err(message) => {
-            let refusal = hub.take_refusal(ticket);
-            return Some((ticket, Err(refusal.unwrap_or_else(|| load_failed(message)))));
-        }
-    };
     // Last whether it suits its zone: one that does is told no more who is in the world.
-    let is_current = prepared.is_current(world)
-        && !hub.is_outdated(ticket)
-        && zone.is_none_or(|zone| hub.zones().suits(world, zone, &prepared));
-    if prepared.is_for(world) && !is_current {
+    let is_current = load.outcome.as_ref().is_ok_and(|read| {
+        read.prepared.is_current(world)
+            && load.read_at == hub.revisions().generation()
+            && zone.is_none_or(|zone| zones.suits(world, zone, read, &load.without))
+    });
+    let is_for_it = (load.outcome.as_ref()).is_ok_and(|read| read.prepared.is_for(world));
+    if is_for_it && !is_current {
         // Prepared again off the frame rather than on it, and never after a
         // replace emptied the world.
-        PreparedLoad {
-            ticket,
-            replaces: load.replaces,
-            outcome: Ok((prepared, left_out)),
-            refile: load.refile,
-        }
-        .abandon();
+        load.abandon();
         return None;
     }
-    let is_for_it = prepared.is_for(world);
+    let ReadLoad {
+        prepared,
+        left_out,
+        zones: read,
+    } = match load.outcome {
+        Ok(read) => read,
+        Err(error) => return Some((ticket, Err(error.into()))),
+    };
+    let opened = match (&read, zone) {
+        (ReadZones::Opening { file, .. }, Some(zone)) if is_for_it => {
+            Some((zone, Arc::clone(file), prepared.away().to_vec()))
+        }
+        _ => None,
+    };
     let mut report = if load.replaces && is_for_it {
-        hub.replace(world, prepared, hub.zones().take_game(ticket))
+        hub.replace(world, prepared, read)
     } else {
         // A load prepared for another world adds nothing and says so.
         prepared.commit(world, Identity::Keep).report
     };
-    if let Some(zone) = zone.filter(|_| is_for_it) {
-        hub.zones().open(world, zone);
+    if let Some((zone, file, brought)) = opened {
+        zones.open(world, zone, file, &brought);
     }
     report.entries.extend(left_out);
     Some((ticket, Ok(report)))
@@ -176,10 +178,6 @@ fn zone_of(request: &SceneLoadRequest) -> Option<ZoneId> {
         LoadKind::Zone { zone, .. } => Some(zone),
         _ => None,
     }
-}
-
-fn load_failed(message: String) -> SerializationServiceError {
-    SerializationServiceError::LoadFailed(LoadFailure::new(message))
 }
 
 fn scene_intake_system(

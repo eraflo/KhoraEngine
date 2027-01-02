@@ -18,9 +18,10 @@
 
 use super::decide::{bid, round};
 use super::*;
-use crate::gorna::arbiter::{planned, Arbiter, Exact, Greedy, Proposal, Proposer, Shield};
-use crate::gorna::decide::{admit, weight, Admission, Plan};
+use crate::gorna::arbiter::{planned, Arbiter, Greedy};
+use crate::gorna::decide::{admit, weight, Admission};
 use khora_core::agent::gorna::protocol::{BindingConstraint, DecidedBy, Rejected, Trigger};
+use khora_core::agent::gorna::Planning;
 use khora_core::lane::cost::{Device, PerLink};
 
 use AgentImportance::{Critical, Important, Optional};
@@ -89,7 +90,7 @@ fn optimum(round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> (Proposal, f64) {
             price: None,
             rejected: Vec::new(),
         };
-        if Shield::check(round, bids, base, &proposal).is_ok() {
+        if checked(round, bids, base, &proposal).is_ok() {
             let value = worth(bids, base, &proposal);
             if best.as_ref().is_none_or(|(_, kept)| value > *kept + EPS) {
                 best = Some((proposal, value));
@@ -134,9 +135,9 @@ fn row_for(rows: &[(AgentId, Option<StrategyId>)], name: &'static str) -> Option
 /// once the shield has accepted it.
 fn exact_rows(round: &Round<'_>) -> Vec<(AgentId, Option<StrategyId>)> {
     let (bids, base) = admitted(round);
-    let proposal = Exact { node_budget: AMPLE }.propose(round, &bids, &base);
+    let proposal = proposed(&Exact { node_budget: AMPLE }, round, &bids, &base);
     assert_eq!(
-        Shield::check(round, &bids, &base, &proposal),
+        checked(round, &bids, &base, &proposal),
         Ok(()),
         "the shield accepts the exact plan {proposal:?}"
     );
@@ -319,7 +320,7 @@ fn exact_beats_greedy_on_a_knapsack_counterexample() {
             (AgentId::new("pine"), Some(LowPower)),
         ]
     );
-    let greedy_plan = Greedy.propose(&round, &admitted_bids, &base);
+    let greedy_plan = proposed(&Greedy, &round, &admitted_bids, &base);
     let greedy_worth = worth(&admitted_bids, &base, &greedy_plan);
     assert!(
         (greedy_worth - 0.9).abs() < EPS,
@@ -378,7 +379,7 @@ fn exact_finds_the_optimum_of_small_rounds() {
         };
         admitted_rounds += 1;
         let (_, best) = optimum(&round, &bids, &plans);
-        let greedy = Greedy.propose(&round, &bids, &plans);
+        let greedy = proposed(&Greedy, &round, &bids, &plans);
         if worth(&bids, &plans, &greedy) + EPS < best {
             greedy_short += 1;
         }
@@ -398,9 +399,9 @@ fn exact_finds_the_optimum_of_small_rounds() {
             continue;
         };
         let (best, best_worth) = optimum(&round, &bids, &plans);
-        let found = Exact { node_budget: AMPLE }.propose(&round, &bids, &plans);
+        let found = proposed(&Exact { node_budget: AMPLE }, &round, &bids, &plans);
         assert_eq!(
-            Shield::check(&round, &bids, &plans, &found),
+            checked(&round, &bids, &plans, &found),
             Ok(()),
             "round {number}: the exact plan {found:?} is refused"
         );
@@ -529,7 +530,7 @@ fn planned_optimum(round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> (Proposal
             price: None,
             rejected: Vec::new(),
         };
-        if Shield::check(round, bids, base, &proposal).is_ok() {
+        if checked(round, bids, base, &proposal).is_ok() {
             let value = planned_value(round, bids, base, &proposal);
             if best.as_ref().is_none_or(|(_, kept)| value > *kept + EPS) {
                 best = Some((proposal, value));
@@ -595,9 +596,9 @@ fn exact_finds_the_optimum_of_the_planned_value() {
             continue;
         };
         let (best, best_value) = planned_optimum(&round, &bids, &plans);
-        let found = Exact { node_budget: AMPLE }.propose(&round, &bids, &plans);
+        let found = proposed(&Exact { node_budget: AMPLE }, &round, &bids, &plans);
         assert_eq!(
-            Shield::check(&round, &bids, &plans, &found),
+            checked(&round, &bids, &plans, &found),
             Ok(()),
             "round {number}: the exact plan {found:?} is refused"
         );
@@ -778,14 +779,14 @@ fn exact_finds_the_optimum_with_transfers_every_device_and_any_priority() {
         };
         admitted_rounds += 1;
         let (best, best_worth) = optimum(&round, &bids, &plans);
-        let found = Exact { node_budget: AMPLE }.propose(&round, &bids, &plans);
+        let found = proposed(&Exact { node_budget: AMPLE }, &round, &bids, &plans);
         assert_eq!(
-            Shield::check(&round, &bids, &plans, &found),
+            checked(&round, &bids, &plans, &found),
             Ok(()),
             "round {number}: the exact plan {found:?} is refused"
         );
         let found_worth = worth(&bids, &plans, &found);
-        let greedy = worth(&bids, &plans, &Greedy.propose(&round, &bids, &plans));
+        let greedy = worth(&bids, &plans, &proposed(&Greedy, &round, &bids, &plans));
         if greedy + EPS < best_worth {
             greedy_short += 1;
         }
@@ -824,11 +825,11 @@ fn exact_never_lends_less_than_greedy() {
             continue;
         };
         admitted_rounds += 1;
-        let greedy = worth(&bids, &plans, &Greedy.propose(&round, &bids, &plans));
+        let greedy = worth(&bids, &plans, &proposed(&Greedy, &round, &bids, &plans));
         for node_budget in BUDGETS {
-            let (found, _) = Exact { node_budget }.search(&round, &bids, &plans);
+            let (found, _) = searched(&Exact { node_budget }, &round, &bids, &plans);
             assert_eq!(
-                Shield::check(&round, &bids, &plans, &found),
+                checked(&round, &bids, &plans, &found),
                 Ok(()),
                 "round {number}, budget {node_budget}: the exact plan {found:?} is refused"
             );
@@ -874,17 +875,17 @@ fn the_exact_search_stops_at_its_node_budget() {
     let greedy = worth(
         &admitted_bids,
         &base,
-        &Greedy.propose(&round, &admitted_bids, &base),
+        &proposed(&Greedy, &round, &admitted_bids, &base),
     );
 
     for node_budget in [1, 16, 256] {
-        let (found, nodes) = Exact { node_budget }.search(&round, &admitted_bids, &base);
+        let (found, nodes) = searched(&Exact { node_budget }, &round, &admitted_bids, &base);
         assert!(
             nodes <= node_budget,
             "budget {node_budget}: {nodes} nodes visited"
         );
         assert_eq!(
-            Shield::check(&round, &admitted_bids, &base, &found),
+            checked(&round, &admitted_bids, &base, &found),
             Ok(()),
             "budget {node_budget}: the plan kept {found:?} is refused"
         );
@@ -895,7 +896,7 @@ fn the_exact_search_stops_at_its_node_budget() {
         );
     }
 
-    let (_, unbounded) = Exact { node_budget: AMPLE }.search(&round, &admitted_bids, &base);
+    let (_, unbounded) = searched(&Exact { node_budget: AMPLE }, &round, &admitted_bids, &base);
     assert!(
         unbounded > 16,
         "the round is large enough for a small budget to stop the search: {unbounded} nodes"
@@ -1210,9 +1211,9 @@ fn a_tie_keeps_the_greedy_plan() {
     let greedy_worth = worth(
         &admitted_bids,
         &base,
-        &Greedy.propose(&round, &admitted_bids, &base),
+        &proposed(&Greedy, &round, &admitted_bids, &base),
     );
-    let exact = Exact::default().propose(&round, &admitted_bids, &base);
+    let exact = proposed(&Exact::default(), &round, &admitted_bids, &base);
     assert!(
         (worth(&admitted_bids, &base, &exact) - greedy_worth).abs() < EPS,
         "the exact plan lends what the Q-RAM plan lends: {exact:?}"

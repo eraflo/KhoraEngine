@@ -28,7 +28,7 @@ fn entry(n: u64) -> EpochRecord {
 /// The epochs `trace` holds, in its order.
 fn held(trace: &DecisionTrace) -> Vec<u64> {
     (trace.epochs.iter())
-        .map(|record| record.allocation.epoch.0)
+        .map(|record| record.decision.allocation.epoch.0)
         .collect()
 }
 
@@ -157,7 +157,8 @@ fn an_epoch_opened_after_the_recording_stopped_is_not_in_its_trace() {
     dcc.set_adaptation_mode(AgentId::new("renderer"), AdaptationMode::Stable);
     let watch = dcc.decision_watch();
     let opened = wait_for(3, || {
-        (watch.latest()).is_some_and(|view| view.trigger == Trigger::PolicyChanged)
+        (watch.latest())
+            .is_some_and(|view| view.decision.allocation.trigger == Trigger::PolicyChanged)
     });
     dcc.stop();
 
@@ -184,12 +185,12 @@ fn an_epochs_entry_judges_the_frames_by_what_they_ran_under() {
     assert!(opened, "the new target opens a round");
     let recorded = records(&dcc);
     let (first, second) = (&recorded[0], &recorded[1]);
-    let targets = [first.target, second.target].map(|target| target.as_millis());
+    let targets = [first.decision.target, second.decision.target].map(|target| target.as_millis());
     assert_eq!(targets, [16, 33]);
     let frames = second.frames;
     assert_eq!((frames.count, frames.over_target), (4, 4), "{frames:?}");
-    assert_eq!(second.in_force, first.allocation.envelopes);
-    assert_ne!(second.in_force, second.allocation.envelopes);
+    assert_eq!(second.in_force, first.decision.allocation.envelopes);
+    assert_ne!(second.in_force, second.decision.allocation.envelopes);
 }
 
 /// **A frame of an older epoch is still journaled.**
@@ -202,7 +203,7 @@ fn a_frame_of_an_older_epoch_is_still_journaled() {
     let mut dcc = after_the_first_round();
     dcc.set_frame_target(FrameTarget::Rate(30.0));
     assert!(wait_for(3, || records(&dcc).len() >= 2), "a second round");
-    let [older, newer] = [0, 1].map(|at| records(&dcc)[at].allocation.epoch);
+    let [older, newer] = [0, 1].map(|at| records(&dcc)[at].decision.allocation.epoch);
 
     frames_of(&dcc, 3, 10.0, older);
     frames_of(&dcc, 2, 10.0, newer);

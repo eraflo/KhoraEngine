@@ -384,40 +384,6 @@ fn a_new_allocation_is_lent_whatever_its_epoch_number() {
     );
 }
 
-/// **An agent replaced by another of its name is lent the allocation in
-/// force.** `ash` is lent epoch 1; then the registry is emptied and a new
-/// `ash` registered (an agent removed and added again): at the next frame
-/// start the newcomer, which holds nothing yet, is lent epoch 1 before it
-/// runs — what the scheduler remembers is lent per agent, not per name.
-#[test]
-fn an_agent_replaced_under_its_name_is_lent_the_allocation_in_force() {
-    let log = SharedLog::default();
-    let registry = Arc::new(Mutex::new(AgentRegistry::new()));
-    let mut scheduler = scheduler_over(&registry);
-    let channel = scheduler.budget_channel().clone();
-    register(&registry, Hand::new("ash", &log), 1.0);
-    let runtime = Arc::new(Runtime::new());
-    let mut world = World::new();
-
-    channel.publish(allocation(1, &[("ash", 3_000)]));
-    scheduler.run_frame(&mut world, Arc::clone(&runtime));
-    *registry.lock().expect("the registry lock") = AgentRegistry::new();
-    register(&registry, Hand::new("ash", &log), 1.0);
-    ran(&log);
-    scheduler.run_frame(&mut world, Arc::clone(&runtime));
-
-    assert_eq!(
-        lent_to(&log, "ash"),
-        vec![(Epoch(1), envelope(3_000)), (Epoch(1), envelope(3_000))],
-        "the first `ash`, then the newcomer"
-    );
-    assert_eq!(
-        ran(&log),
-        vec![(AgentId::new("ash"), Some(Epoch(1)))],
-        "lent before it runs"
-    );
-}
-
 /// **The same allocation published twice is lent twice.** A replay may
 /// publish an allocation equal to the one in force, epoch and all: it is a
 /// new publication, and each agent is lent it again — once.

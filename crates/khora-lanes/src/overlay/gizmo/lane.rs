@@ -14,6 +14,7 @@
 
 //! The gizmo family's lane: the host's editor and debug lines, drawn on top.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use khora_core::agent::gorna::StrategyId;
@@ -24,27 +25,31 @@ use khora_core::lane::level::{Impact, Level};
 use khora_core::lane::LaneError;
 use khora_core::lane::{Lane, LaneReport};
 use khora_core::renderer::api::command::{
-    BindGroupLayoutEntry, BindGroupLayoutId, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDescriptor, StoreOp,
+    BindGroupLayoutEntry, BindGroupLayoutId, BufferBindingType, LoadOp, RenderPassDescriptor,
 };
-use khora_core::renderer::api::pipeline::{PipelineSpec, RenderPipelineId};
-use khora_core::renderer::api::resource::{
-    BufferUsage, CameraUniformData, TextureFormat, TextureViewId,
+use khora_core::renderer::api::pipeline::{
+    LayoutKey, LayoutSpec, PipelineSpec, PrimitiveStateDescriptor, PrimitiveTopology,
+    RenderPipelineId,
 };
-use khora_core::renderer::traits::{CommandEncoder, RenderPassError};
+use khora_core::renderer::api::resource::{BufferUsage, CameraUniformData, TextureViewId};
+use khora_core::renderer::api::shader::ShaderVariantKey;
+use khora_core::renderer::api::util::ShaderStageFlags;
+use khora_core::renderer::error::{RenderError, ResourceError};
+use khora_core::renderer::traits::{CommandEncoder, PipelineSystem, RenderPassError};
 use khora_core::renderer::GraphicsDevice;
 use khora_core::ui::editor::GizmoLineInstance;
 use khora_data::render::{GizmoView, RenderWorld};
 use khora_macros::LaneInputs;
 
 use super::GizmoOutputs;
-use crate::render::util::Block;
+use crate::render::recording::scene_color;
+use crate::render::util::target_state::{scene_color_targets, scene_multisample};
+use crate::render::util::{Block, TargetPipeline};
 
 /// Line instances the storage buffer holds before it first grows.
 const GIZMO_CAPACITY: usize = 4096;
 
-/// The cache labels of the gizmo lane's own layouts.
-const GIZMO_CAMERA_LAYOUT_LABEL: &str = "gizmo_camera_layout";
+/// The cache label of the gizmo lane's line storage layout.
 const GIZMO_STORAGE_LAYOUT_LABEL: &str = "gizmo_storage_layout";
 
 /// What recording and uploading one line costs on the host.
@@ -130,19 +135,12 @@ impl Lane for GizmoLane {
             ),
         };
         self.levels[0].memory.gpu = built.bytes();
-        let wanted = key.map(|key| (key.color, key.samples));
-        if built.pipeline.map(|(built_for, _)| built_for) != wanted {
-            built.pipeline = match wanted {
-                Some(formats) => Some((
-                    formats,
-                    pipelines
-                        .pipeline(device, &gizmo_pipeline_spec(formats))
-                        .map_err(|error| LaneError::InitializationFailed(Box::new(error)))?,
-                )),
-                None => None,
-            };
-        }
-        Ok(())
+        // The gizmos never test depth: a depth format is not theirs to follow.
+        let wanted = key.map(|key| TargetKey { depth: None, ..key });
+        built
+            .pipeline
+            .retarget(device, pipelines, wanted, gizmo_pipeline_spec)
+            .map_err(|error| LaneError::InitializationFailed(Box::new(error)))
     }
 
     /// Draws every line the host published, seen from the first view.
@@ -168,7 +166,7 @@ impl Lane for GizmoLane {
         let Some(view) = inputs.render_world.views.first() else {
             return Ok(done);
         };
-        let Some((_, pipeline)) = built.pipeline else {
+        let Some(pipeline) = built.pipeline.get() else {
             return Ok(done);
         };
         let device = out.pass.device();
@@ -211,8 +209,8 @@ struct GizmoGpu {
     /// The line storage, grown when a frame brings more lines than it holds.
     storage: Block,
     storage_layout: BindGroupLayoutId,
-    /// The pipeline and the colour format and samples it was built for.
-    pipeline: Option<((TextureFormat, u32), RenderPipelineId)>,
+    /// Built for the target's colour format and samples, whatever its depth.
+    pipeline: TargetPipeline,
 }
 
 impl GizmoGpu {
@@ -242,13 +240,10 @@ pub struct GizmoInputs<'f> {
 /// A refusal halfway gives back what came before it.
 fn build_gizmo_gpu(
     device: &dyn GraphicsDevice,
-    pipelines: &dyn khora_core::renderer::traits::PipelineSystem,
-) -> Result<GizmoGpu, khora_core::renderer::error::RenderError> {
-    use khora_core::renderer::error::RenderError;
-
+    pipelines: &dyn PipelineSystem,
+) -> Result<GizmoGpu, RenderError> {
     // Layouts belong to the PipelineSystem, which caches them.
-    let camera_layout =
-        pipelines.inline_layout(device, GIZMO_CAMERA_LAYOUT_LABEL, &camera_layout_entries())?;
+    let camera_layout = pipelines.layout(device, LayoutKey::Camera, &ShaderVariantKey::empty())?;
     let storage_layout = pipelines.inline_layout(
         device,
         GIZMO_STORAGE_LAYOUT_LABEL,
@@ -267,7 +262,7 @@ fn build_gizmo_gpu(
         camera,
         storage,
         storage_layout,
-        pipeline: None,
+        pipeline: TargetPipeline::default(),
     })
 }
 
@@ -276,7 +271,7 @@ fn storage_block(
     device: &dyn GraphicsDevice,
     layout: BindGroupLayoutId,
     lines: usize,
-) -> Result<Block, khora_core::renderer::error::ResourceError> {
+) -> Result<Block, ResourceError> {
     Block::new(
         device,
         layout,
@@ -292,7 +287,7 @@ fn grow_storage(
     built: &mut GizmoGpu,
     device: &dyn GraphicsDevice,
     needed: u64,
-) -> Result<(), khora_core::renderer::error::ResourceError> {
+) -> Result<(), ResourceError> {
     let line = std::mem::size_of::<GizmoLineInstance>() as u64;
     let held = built.storage.size / line;
     let lines = (needed / line).max(held * 2) as usize;
@@ -301,68 +296,27 @@ fn grow_storage(
     Ok(())
 }
 
-/// Returns the group-0 camera layout: a single uniform buffer (vertex stage).
-fn camera_layout_entries() -> Vec<BindGroupLayoutEntry> {
-    crate::render::util::single_uniform_layout(
-        khora_core::renderer::api::util::ShaderStageFlags::VERTEX,
-        false,
-    )
-}
-
 /// Returns the group-1 storage layout: the read-only line-instance storage buffer.
 fn storage_layout_entries() -> Vec<BindGroupLayoutEntry> {
-    use khora_core::renderer::api::command::{BindingType, BufferBindingType};
-    use khora_core::renderer::api::util::ShaderStageFlags;
-    vec![BindGroupLayoutEntry {
-        binding: 0,
-        visibility: ShaderStageFlags::VERTEX,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-    }]
+    vec![BindGroupLayoutEntry::buffer(
+        0,
+        ShaderStageFlags::VERTEX,
+        BufferBindingType::Storage { read_only: true },
+        false,
+        None,
+    )]
 }
 
-/// Returns the gizmos' pipeline for a target of `color` with `samples`.
+/// Returns the gizmos' pipeline for a target of `key`'s colour format and samples.
 ///
 /// A line list, alpha-blended, with no depth: always on top.
-fn gizmo_pipeline_spec((color, samples): (TextureFormat, u32)) -> PipelineSpec {
-    use khora_core::renderer::api::pipeline::enums::{
-        BlendFactor, BlendOperation, PrimitiveTopology,
-    };
-    use khora_core::renderer::api::pipeline::state::{
-        BlendComponentDescriptor, BlendStateDescriptor, ColorWrites,
-    };
-    use khora_core::renderer::api::pipeline::{
-        ColorTargetStateDescriptor, LayoutSpec, MultisampleStateDescriptor,
-        PrimitiveStateDescriptor,
-    };
-    use khora_core::renderer::api::shader::ShaderVariantKey;
-    use std::borrow::Cow;
-
-    let blend = BlendStateDescriptor {
-        color: BlendComponentDescriptor {
-            src_factor: BlendFactor::SrcAlpha,
-            dst_factor: BlendFactor::OneMinusSrcAlpha,
-            operation: BlendOperation::Add,
-        },
-        alpha: BlendComponentDescriptor {
-            src_factor: BlendFactor::One,
-            dst_factor: BlendFactor::OneMinusSrcAlpha,
-            operation: BlendOperation::Add,
-        },
-    };
-
+fn gizmo_pipeline_spec(key: TargetKey) -> PipelineSpec {
     PipelineSpec {
         label: "Gizmo Pipeline",
         shader: "khora::pipelines::gizmo",
         variant: ShaderVariantKey::empty(),
         bind_group_layouts: vec![
-            LayoutSpec::Inline {
-                label: GIZMO_CAMERA_LAYOUT_LABEL,
-                entries: Cow::Owned(camera_layout_entries()),
-            },
+            LayoutSpec::Named(LayoutKey::Camera),
             LayoutSpec::Inline {
                 label: GIZMO_STORAGE_LAYOUT_LABEL,
                 entries: Cow::Owned(storage_layout_entries()),
@@ -376,16 +330,8 @@ fn gizmo_pipeline_spec((color, samples): (TextureFormat, u32)) -> PipelineSpec {
             ..Default::default()
         },
         depth_stencil: None,
-        color_targets: vec![ColorTargetStateDescriptor {
-            format: color,
-            blend: Some(blend),
-            write_mask: ColorWrites::ALL,
-        }],
-        multisample: MultisampleStateDescriptor {
-            count: crate::render::util::sample_count(samples),
-            mask: !0,
-            alpha_to_coverage_enabled: false,
-        },
+        color_targets: scene_color_targets(key, true),
+        multisample: scene_multisample(key),
     }
 }
 
@@ -401,19 +347,9 @@ fn draw_gizmos(
     built: &GizmoGpu,
     lines: u32,
 ) -> Result<(), RenderPassError> {
-    let color_attachment = RenderPassColorAttachment {
-        view: &color,
-        resolve_target: None,
-        ops: Operations {
-            load: LoadOp::Load,
-            store: StoreOp::Store,
-        },
-        base_array_layer: 0,
-        base_mip_level: 0,
-    };
     let pass_desc = RenderPassDescriptor {
         label: Some("Gizmo Overlay Pass"),
-        color_attachments: &[color_attachment],
+        color_attachments: &[scene_color(&color, LoadOp::Load)],
         depth_stencil_attachment: None,
     };
     let mut pass = encoder.begin_render_pass(&pass_desc)?;

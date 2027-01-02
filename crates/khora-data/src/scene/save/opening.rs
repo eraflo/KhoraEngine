@@ -24,7 +24,7 @@ use khora_core::scene::SceneFile;
 
 use super::game_zones::{GameZones, OpenZone};
 use super::save_file::{SaveFile, SavedZone, SheetKey};
-use super::{digest_under, unfolded, wake_bodies};
+use super::{digest_under, unfolded, wake_bodies, SectionUnread};
 use crate::ecs::{EntityDirectory, Sleepers};
 use crate::scene::away::{renew, LevelsToday, Place, PlaceRead};
 use crate::scene::component_registration::Kept;
@@ -33,10 +33,9 @@ use crate::scene::dormant::{lull, missing_of_a_game, sheet_of, without_levels, N
 use crate::scene::elsewhere::SheetNames;
 use crate::scene::entity_refs::named_outside;
 use crate::scene::lands::{GameParts, Lands};
-use crate::scene::prepared::ZoneRead;
 use crate::scene::record::ReportEntry;
 use crate::scene::stamp::{is_there, remap_record, Without};
-use crate::scene::zone::{joined, kept, prepare_among, read_level, travellers_of, unanswered};
+use crate::scene::zone::{joined, kept, read_level, travellers_of, unanswered, ZoneRead};
 use crate::scene::{
     about_what_loads, read_scene_file, Away, HeldSections, LevelSource, LoadCatalog, LoadFailure,
     Prepared, SceneFileReadError, SceneRecord, StampSource, ZoneSheet,
@@ -55,10 +54,10 @@ pub struct GameToOpen<'g> {
     pub without: &'g [AssetUUID],
 }
 
-/// Why a saved game cannot be loaded.
+/// Why a scene, a zone or a saved game cannot be loaded.
 #[derive(Debug, Clone, PartialEq)]
-pub enum SaveOpenError {
-    /// The save, or the file of the game's own level, cannot be read.
+pub enum SceneLoadError {
+    /// The scene, the save, or the file of the game's own level, cannot be read.
     Read(SceneFileReadError),
     /// The game was saved over another level than the one given.
     OtherLevel {
@@ -69,9 +68,17 @@ pub enum SaveOpenError {
     },
     /// A sheet, the level of a zone, or a stamp cannot be read or does not fit.
     Load(LoadFailure),
+    /// What the game keeps outside its world cannot be read.
+    Section(SectionUnread),
 }
 
-impl From<LoadFailure> for SaveOpenError {
+impl From<SceneFileReadError> for SceneLoadError {
+    fn from(error: SceneFileReadError) -> Self {
+        Self::Read(error)
+    }
+}
+
+impl From<LoadFailure> for SceneLoadError {
     fn from(failure: LoadFailure) -> Self {
         Self::Load(failure)
     }
@@ -90,11 +97,11 @@ pub fn prepare_save_with(
     hold: ReservationHold,
     game: GameToOpen<'_>,
     stamps: &dyn StampSource,
-) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SaveOpenError> {
-    let mut save = SaveFile::read(game.save).map_err(SaveOpenError::Read)?;
+) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SceneLoadError> {
+    let mut save = SaveFile::read(game.save).map_err(SceneLoadError::Read)?;
     let loaded = game.level.map(|(level, _)| level);
     if save.level != loaded {
-        return Err(SaveOpenError::OtherLevel {
+        return Err(SceneLoadError::OtherLevel {
             saved: save.level,
             loaded,
         });
@@ -115,9 +122,9 @@ pub fn prepare_save_with(
         (prepared, said, zones)
     });
     opened.map_err(|error| match error {
-        SaveOpenError::Load(failure) if !failure.missing.is_empty() => {
+        SceneLoadError::Load(failure) if !failure.missing.is_empty() => {
             let missing = missing_of_a_game(&save, &game, &without, stamps);
-            SaveOpenError::Load(failure.lacking(missing))
+            SceneLoadError::Load(failure.lacking(missing))
         }
         error => error,
     })
@@ -131,7 +138,7 @@ fn open(
     game: GameToOpen<'_>,
     without: &Needs,
     stamps: &dyn StampSource,
-) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SaveOpenError> {
+) -> Result<(Prepared, Vec<ReportEntry>, GameZones), SceneLoadError> {
     let stamps = &Without::new(stamps, without.iter().copied());
     let is_missing = |level| without.contains(&level) && read_level(game.levels, level).is_err();
     let (save, left) = without_levels(save, is_missing, stamps)?;
@@ -144,7 +151,7 @@ fn open(
     };
     let mut levels = LevelsToday::new(catalog, game.levels, stamps);
     if let Some((id, file)) = game.level {
-        let record = read_scene_file(file).map_err(SaveOpenError::Read)?;
+        let record = read_scene_file(file).map_err(SceneLoadError::Read)?;
         levels.give(None, id, (file, record));
     }
     // The game's own sheet and those of its zones open were written at one moment: a name is
@@ -215,13 +222,13 @@ fn open(
     let counts = counts.collect();
     let whole = joined(parts.into_iter().map(|(_, record)| record).collect());
     let read = ZoneRead {
-        record: whole.into(),
+        record: whole,
         kept: Kept::Game,
         sleepers: None,
         waiting: Vec::new(),
         names: SheetNames::default(),
     };
-    let mut prepared = prepare_among(catalog, hold, read, &EntityDirectory::of(&people))?;
+    let mut prepared = read.prepare(catalog, hold, &EntityDirectory::of(&people))?;
     prepared.lands = Lands::Game(GameParts {
         counts,
         active: save.active,
@@ -237,7 +244,7 @@ fn read_places(
     save: &SaveFile,
     levels: &mut LevelsToday<'_>,
     away: &mut Vec<Arc<Away>>,
-) -> Result<Places, SaveOpenError> {
+) -> Result<Places, SceneLoadError> {
     let mut names = HashMap::new();
     names.insert(None, save.names.iter().copied().collect());
     let open = save.zones.iter().filter(|saved| saved.is_open);
@@ -408,9 +415,9 @@ fn sheet_left(
     save: &SaveFile,
     saved: &SavedZone,
     sleepers: Sleepers,
-) -> Result<ZoneSheet, SaveOpenError> {
+) -> Result<ZoneSheet, SceneLoadError> {
     let key = SheetKey::Zone(saved.zone);
-    let damaged = SaveOpenError::Read(SceneFileReadError::Damaged(Some(key)));
+    let damaged = SceneLoadError::Read(SceneFileReadError::Damaged(Some(key)));
     let file = save.sheet(key).cloned().ok_or(damaged)?;
     let names: BTreeMap<_, _> = saved.names.iter().copied().collect();
     Ok(ZoneSheet::of_file(saved, file, names.into(), sleepers))

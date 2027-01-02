@@ -151,7 +151,7 @@ fn a_game_over_what_is_not_there_is_refused() {
 
     let level = Some((asset(WOOD), &house));
     let refused = prepare_over(&mut world, &save, level, &Levels::new());
-    let expected = SaveOpenError::OtherLevel {
+    let expected = SceneLoadError::OtherLevel {
         saved: Some(asset(HOUSE)),
         loaded: Some(asset(WOOD)),
     };
@@ -159,7 +159,7 @@ fn a_game_over_what_is_not_there_is_refused() {
 
     let level = Some((asset(HOUSE), &house));
     let refused = prepare_over(&mut world, &save, level, &none).err();
-    let Some(SaveOpenError::Load(LoadFailure { message, .. })) = refused else {
+    let Some(SceneLoadError::Load(LoadFailure { message, .. })) = refused else {
         panic!("the level is not there: {refused:?}");
     };
     assert!(message.contains(&asset(WOOD).to_string()), "{message}");

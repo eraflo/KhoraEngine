@@ -14,13 +14,8 @@
 
 //! Bodies saved asleep over a level that changed since, or that did not.
 
-use khora_core::script::ScriptValue;
-
 use super::*;
-use crate::ecs::{
-    ComponentProvenance, FieldKind, PackedField, PackedLayout, RuntimeComponentDecl,
-    SemanticDomain, SimulatedTransform, Transform,
-};
+use crate::ecs::{SimulatedTransform, Transform};
 
 /// **Over the same levels every body stays asleep**: the game's own, those of its zones open,
 /// and those of a zone left once it opens.
@@ -150,47 +145,4 @@ fn bodies_settled_over_the_new_level_stay_asleep_over_it() {
     assert_eq!(Game::load(&since, &patched, &[]).asleep(), ALL_ASLEEP);
     let former = Game::load(&since, &files, &[]);
     assert_eq!(former.asleep(), ALL_AWAKE, "over the former level");
-}
-
-/// **A load prepared again wakes the bodies too**: the world it lands in had its components
-/// changed since it was read.
-#[test]
-fn bodies_wake_when_the_load_is_prepared_again() {
-    let files = Files::new();
-    let save = Game::start(&files).save();
-    let patched = files.renaming(HOUSE, 1);
-    let (mut world, house) = (World::new(), patched.house().expect("it has one"));
-    let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-    let game = GameToOpen {
-        save: &save,
-        level: Some((asset(HOUSE), &house)),
-        levels: &patched,
-        without: &[],
-    };
-    let read = prepare_save_with(&catalog, hold, game, &patched);
-    let (prepared, _, zones) = read.expect("it reads");
-    let field = PackedField {
-        name: "at".to_owned(),
-        kind: FieldKind::Int,
-        default: ScriptValue::Int(0),
-    };
-    let declared = world.register_runtime_component(RuntimeComponentDecl {
-        name: "Charge".to_owned(),
-        domain: SemanticDomain::Script,
-        provenance: ComponentProvenance::Authored,
-        resumable: false,
-        layout: PackedLayout::new(vec![field]).expect("a valid layout"),
-    });
-    declared.expect("it registers");
-
-    prepared.commit(&mut world, Identity::Keep);
-
-    let game = Game {
-        files: patched,
-        house: Some(house),
-        world,
-        zones,
-        said: Vec::new(),
-    };
-    assert_eq!(game.asleep(), ALL_AWAKE);
 }

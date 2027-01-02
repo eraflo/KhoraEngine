@@ -263,7 +263,7 @@ fn ids_held_by_a_load_stay_as_a_zone_leaves() {
     world.set_active_zone(Some(zone(1)));
     apply(&mut world, &record, Identity::Fresh).expect("loaded");
     let nowhere = world.nowhere_entity().expect("reserved from the start");
-    let prepared = prepare(&mut world, record).expect("prepared");
+    let prepared = prepare(&mut world, &record).expect("prepared");
     let held = world.reserve_entity();
 
     let out = world.take_zone_out(zone(1));

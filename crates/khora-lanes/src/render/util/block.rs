@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! What the render-side lanes build alike: a buffer bound alone in a bind
-//! group, and the camera block an overlay is seen through.
+//! group, and the camera uniforms a view is seen through.
 
 use std::borrow::Cow;
 
@@ -105,11 +105,7 @@ impl Block {
         device: &dyn GraphicsDevice,
         view: &ExtractedView,
     ) -> Result<(), ResourceError> {
-        let camera = CameraUniformData {
-            view_projection: view.view_proj.to_cols_array_2d(),
-            camera_position: [view.position.x, view.position.y, view.position.z, 1.0],
-        };
-        device.write_buffer(self.buffer, 0, bytemuck::bytes_of(&camera))
+        device.write_buffer(self.buffer, 0, bytemuck::bytes_of(&camera_uniforms(view)))
     }
 
     /// Gives the bind group and the buffer back.
@@ -120,5 +116,13 @@ impl Block {
         if let Err(e) = device.destroy_buffer(self.buffer) {
             log::warn!("could not destroy a buffer: {e:?}");
         }
+    }
+}
+
+/// Returns `view`'s view-projection and position, as the shaders read them.
+pub(crate) fn camera_uniforms(view: &ExtractedView) -> CameraUniformData {
+    CameraUniformData {
+        view_projection: view.view_proj.to_cols_array_2d(),
+        camera_position: [view.position.x, view.position.y, view.position.z, 1.0],
     }
 }

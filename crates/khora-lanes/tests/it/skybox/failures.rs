@@ -73,7 +73,7 @@ fn a_refused_uniform_bind_group_gives_its_buffer_back() {
     let mut sky = Sky::new();
     let scene = sky.scene();
     sky.device
-        .refuse_when(|ask| matches!(ask, Ask::Make("skybox_uniform_bg", _)));
+        .refuse_when(|ask| ask.makes(&[GpuKind::BindGroup]));
 
     assert_failed(&sky.record(&scene));
     let buffers = sky.device.made_of(GpuKind::Buffer);

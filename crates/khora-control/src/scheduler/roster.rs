@@ -16,31 +16,29 @@
 //! runs them in, kept from frame to frame until what decides them changes.
 
 use super::clocks::FrameClocks;
-use super::known::{KnownAgents, MetAgent};
 use super::AgentSelection;
 use crate::agent_registry::AgentRegistry;
+use crate::held_agent::HeldAgent;
 use khora_core::agent::dependency::DependencyKind;
 use khora_core::agent::gorna::AgentId;
-use khora_core::agent::{Agent, ExecutionPhase, ExecutionTiming};
+use khora_core::agent::ExecutionPhase;
 use khora_core::graph::topological_sort;
 use khora_core::sync::LockExt;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-/// The agents of the families on, met, and the order each phase runs them in.
+/// The agents of the families on, and the order each phase runs them in.
 ///
-/// An agent's timing is the one it declared when met, so only the registry, the families
+/// An agent's timing is the one it registered with, so only the registry, the families
 /// off and the places' fixed steps move the order.
 #[derive(Default)]
 pub(super) struct Roster {
-    /// Every agent of a family on that was met, in the registry's order.
-    met: Arc<Vec<MetAgent>>,
+    /// Every agent of a family on, in the registry's order.
+    agents: Arc<Vec<Arc<HeldAgent>>>,
     /// The registry's generation and the families off the roster was built for.
     built_for: Option<(u64, BTreeSet<AgentId>)>,
-    /// Whether every agent of a family on was met; one not met yet is looked for again.
-    complete: bool,
-    /// Per agent of `met`, whether its place ran at a fixed step when last read.
+    /// Per agent of `agents`, whether its place ran at a fixed step when last read.
     fixed: Option<Vec<bool>>,
     /// Each phase's order, built on first use.
     phases: HashMap<ExecutionPhase, PhaseOrder>,
@@ -48,36 +46,20 @@ pub(super) struct Roster {
 
 impl Roster {
     /// Brings the roster up to `registry` and the families off in `inactive`.
-    ///
-    /// Meets every agent not met yet, under its lock, outside the registry's.
     pub(super) fn refresh(
         &mut self,
         registry: &Mutex<AgentRegistry>,
-        known: &KnownAgents,
         inactive: &BTreeSet<AgentId>,
     ) {
-        let agents: Vec<(Arc<Mutex<dyn Agent>>, ExecutionTiming)> = {
-            let registry = registry.lock_recovered();
-            let generation = registry.generation();
-            let current = (self.built_for.as_ref())
-                .is_some_and(|(built, off)| *built == generation && off == inactive);
-            if current && self.complete {
-                return;
-            }
-            self.built_for = Some((generation, inactive.clone()));
-            (registry.iter_active_with_timing(inactive))
-                .map(|(agent, timing)| (agent.clone(), timing.clone()))
-                .collect()
-        };
-        let active = agents.len();
-        let met: Vec<MetAgent> = (agents.into_iter())
-            .filter_map(|(agent, timing)| {
-                let known = known.of(&agent, &timing)?;
-                Some((agent, known))
-            })
-            .collect();
-        self.complete = met.len() == active;
-        self.met = Arc::new(met);
+        let registry = registry.lock_recovered();
+        let generation = registry.generation();
+        let current = (self.built_for.as_ref())
+            .is_some_and(|(built, off)| *built == generation && off == inactive);
+        if current {
+            return;
+        }
+        self.built_for = Some((generation, inactive.clone()));
+        self.agents = Arc::new(registry.active(inactive).cloned().collect());
         self.fixed = None;
         self.phases.clear();
     }
@@ -85,8 +67,8 @@ impl Roster {
     /// Reads again whether each agent's place runs at a fixed step, forgetting the orders
     /// when one changed.
     pub(super) fn refresh_fixed(&mut self) {
-        let fixed: Vec<bool> = (self.met.iter())
-            .map(|(_, known)| known.fixed_step().is_some())
+        let fixed: Vec<bool> = (self.agents.iter())
+            .map(|held| held.fixed_step().is_some())
             .collect();
         if self.fixed.as_ref() != Some(&fixed) {
             self.fixed = Some(fixed);
@@ -94,9 +76,9 @@ impl Roster {
         }
     }
 
-    /// Returns every agent of a family on that was met, in the registry's order.
-    pub(super) fn met(&self) -> &Arc<Vec<MetAgent>> {
-        &self.met
+    /// Returns every agent of a family on, in the registry's order.
+    pub(super) fn agents(&self) -> &Arc<Vec<Arc<HeldAgent>>> {
+        &self.agents
     }
 
     /// Builds `phase`'s order, unless it is built already.
@@ -109,15 +91,15 @@ impl Roster {
         }
         let members = self.members(phase, |_| true);
         let fixed = self.members(phase, |i| self.is_fixed(i));
-        let once = sort_agents(&self.met, self.members(phase, |i| !self.is_fixed(i)));
+        let once = sort_agents(&self.agents, self.members(phase, |i| !self.is_fixed(i)));
         // Sorted from the roster's order, as each subset is: one subset's order is
         // not the other's restricted.
         let all = if fixed.is_empty() {
             once.clone()
         } else {
-            sort_agents(&self.met, members)
+            sort_agents(&self.agents, members)
         };
-        let fixed = sort_agents(&self.met, fixed);
+        let fixed = sort_agents(&self.agents, fixed);
         self.phases.insert(phase, PhaseOrder { all, fixed, once });
     }
 
@@ -138,12 +120,12 @@ impl Roster {
             AgentSelection::All => Cow::Borrowed(&order.all),
             AgentSelection::ExcludeFixed => Cow::Borrowed(&order.once),
             AgentSelection::FixedRound(round) => {
-                let owed = |i: usize| clocks.owes(self.met[i].1.id, round);
+                let owed = |i: usize| clocks.owes(self.agents[i].id, round);
                 if order.fixed.iter().all(|&i| owed(i)) {
                     Cow::Borrowed(&order.fixed)
                 } else {
                     let owing = self.members(phase, |i| self.is_fixed(i) && owed(i));
-                    Cow::Owned(sort_agents(&self.met, owing))
+                    Cow::Owned(sort_agents(&self.agents, owing))
                 }
             }
         }
@@ -160,8 +142,8 @@ impl Roster {
 
     /// Returns the agents of `phase` that `keep` keeps, in the roster's order.
     fn members(&self, phase: ExecutionPhase, keep: impl Fn(usize) -> bool) -> Vec<usize> {
-        (0..self.met.len())
-            .filter(|&i| self.met[i].1.timing.phase == phase && keep(i))
+        (0..self.agents.len())
+            .filter(|&i| self.agents[i].timing.phase == phase && keep(i))
             .collect()
     }
 
@@ -182,10 +164,10 @@ struct PhaseOrder {
 
 /// Orders a phase's agents by their Hard dependencies, then by importance and priority.
 ///
-/// `agents` and the result are indices into `met`.
-fn sort_agents(met: &[MetAgent], mut agents: Vec<usize>) -> Vec<usize> {
+/// `agents` and the result are indices into `held`.
+fn sort_agents(held: &[Arc<HeldAgent>], mut agents: Vec<usize>) -> Vec<usize> {
     agents.sort_by(|&a, &b| {
-        let (a, b) = (&met[a].1.timing, &met[b].1.timing);
+        let (a, b) = (&held[a].timing, &held[b].timing);
         let imp_ord = a.importance.cmp(&b.importance);
         if imp_ord != std::cmp::Ordering::Equal {
             return imp_ord;
@@ -200,7 +182,7 @@ fn sort_agents(met: &[MetAgent], mut agents: Vec<usize>) -> Vec<usize> {
     let id_to_index: std::collections::HashMap<AgentId, usize> = agents
         .iter()
         .enumerate()
-        .map(|(idx, &agent)| (met[agent].1.id, idx))
+        .map(|(idx, &agent)| (held[agent].id, idx))
         .collect();
 
     // In the importance + priority order: the topological sort keeps its
@@ -213,8 +195,8 @@ fn sort_agents(met: &[MetAgent], mut agents: Vec<usize>) -> Vec<usize> {
     // — the dep target must run first.
     let mut edges: Vec<(AgentId, AgentId)> = Vec::new();
     for &agent in &agents {
-        let agent_id = met[agent].1.id;
-        for dep in &met[agent].1.timing.dependencies {
+        let agent_id = held[agent].id;
+        for dep in &held[agent].timing.dependencies {
             if matches!(dep.kind, DependencyKind::Hard) && id_to_index.contains_key(&dep.target) {
                 edges.push((dep.target, agent_id));
             }

@@ -174,7 +174,7 @@ fn try_load(
 ) -> Result<(World, Vec<ReportEntry>), LoadFailure> {
     let (record, mut report) = compose_reporting(level, save, stamps)?;
     let mut world = World::new();
-    let applied = prepare_game(&mut world, record)?.commit(&mut world, Identity::Keep);
+    let applied = prepare_game(&mut world, &record)?.commit(&mut world, Identity::Keep);
     report.extend(applied.report.entries);
     Ok((world, sorted(report)))
 }

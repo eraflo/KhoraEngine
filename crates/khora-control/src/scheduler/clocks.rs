@@ -143,8 +143,8 @@ impl ExecutionScheduler {
     /// Read from the place each frame, so a changed step takes effect next frame. An agent
     /// whose family is off keeps no clock: it owes nothing for the time it sat out.
     fn declared_fixed_steps(&self) -> Vec<(AgentId, f32)> {
-        (self.roster.met().iter())
-            .filter_map(|(_, known)| Some((known.id, known.fixed_step()?.as_secs_f32())))
+        (self.roster.agents().iter())
+            .filter_map(|held| Some((held.id, held.fixed_step()?.as_secs_f32())))
             .collect()
     }
 }

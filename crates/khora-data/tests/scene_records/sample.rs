@@ -45,7 +45,7 @@ pub const GUARD: &str = "Guard";
 
 /// `Guard`'s fields: a number, a target, a list of entities, and a struct
 /// holding an entity among other values.
-fn guard_fields() -> Vec<PackedField> {
+pub(super) fn guard_fields() -> Vec<PackedField> {
     vec![
         field("speed", FieldKind::Float, ScriptValue::Float(1.0)),
         field("target", FieldKind::Entity, ScriptValue::Entity(NO_ONE)),

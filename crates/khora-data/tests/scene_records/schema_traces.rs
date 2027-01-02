@@ -601,7 +601,7 @@ fn a_pending_sequence_with_every_register_kind_survives_every_save_encoding() {
             }
         };
         let mut dst = World::new();
-        match compose(&base, &back, &NoStamps).and_then(|record| prepare_game(&mut dst, record)) {
+        match compose(&base, &back, &NoStamps).and_then(|record| prepare_game(&mut dst, &record)) {
             Ok(prepared) => {
                 prepared.commit(&mut dst, Identity::Keep);
             }

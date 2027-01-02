@@ -141,7 +141,7 @@ fn a_stamp_that_cannot_be_read_is_reported() {
     assert_same_world(&world, &open(&scene, &library), "the scene");
     let mut loaded = World::new();
     compose(&base, &save, &library)
-        .and_then(|record| prepare_game(&mut loaded, record))
+        .and_then(|record| prepare_game(&mut loaded, &record))
         .unwrap_or_else(|e| panic!("the game does not load: {e}"))
         .commit(&mut loaded, Identity::Keep);
     assert_same_world(&world, &loaded, "the game");
@@ -222,12 +222,9 @@ fn a_record_that_still_links_to_stamps_is_refused_by_prepare() {
     };
 
     let (mut world, bystander) = bystander_world();
-    assert!(prepare(&mut world, record.clone()).is_err(), "prepare");
+    assert!(prepare(&mut world, &record).is_err(), "prepare");
     assert_untouched(&world, bystander);
-    assert!(
-        prepare_game(&mut world, record.clone()).is_err(),
-        "prepare_game"
-    );
+    assert!(prepare_game(&mut world, &record).is_err(), "prepare_game");
     assert_untouched(&world, bystander);
     assert!(apply(&mut world, &record, Identity::Keep).is_err(), "apply");
     assert_untouched(&world, bystander);

@@ -19,12 +19,10 @@
 //! even by a replay. `Safety` never waits. The first epoch is `Initial`. With
 //! nothing waiting, a `Refresh` opens once a period passed with no epoch.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::collections::{BTreeSet, HashMap};
 
 use khora_core::agent::gorna::protocol::{Epoch, Report, Trigger};
 use khora_core::agent::gorna::AgentId;
-use khora_core::agent::Agent;
 
 /// The DCC's bookkeeping between epochs.
 #[derive(Debug, Default)]
@@ -38,10 +36,8 @@ pub(super) struct Epochs {
     ticks_since: u32,
     /// Whether an epoch was opened (or replayed) yet.
     opened_any: bool,
-    /// The agents the last epoch was opened for, known without locking any.
-    ///
-    /// A held weak reference keeps a removed agent's address from a newcomer.
-    agents: Vec<Weak<Mutex<dyn Agent>>>,
+    /// The agents the last epoch was opened for.
+    agents: BTreeSet<AgentId>,
     /// Each agent's over-budget reports in a row.
     overruns: HashMap<AgentId, u32>,
     /// The epochs put in force since the last epoch opened: the one it opened
@@ -76,9 +72,9 @@ impl Epochs {
     }
 
     /// Passes one tick: notices agents that came or went (`AgentsChanged`).
-    pub(super) fn observe(&mut self, agents: &[Arc<Mutex<dyn Agent>>]) {
+    pub(super) fn observe(&mut self, agents: &BTreeSet<AgentId>) {
         self.ticks_since = self.ticks_since.saturating_add(1);
-        if self.opened_any && !same_agents(agents, &self.agents) {
+        if self.opened_any && *agents != self.agents {
             self.raise(Trigger::AgentsChanged);
         }
     }
@@ -134,7 +130,7 @@ impl Epochs {
 
     /// Records an epoch opened for `agents`: what waited is answered, and the wait
     /// starts again.
-    pub(super) fn opened(&mut self, agents: &[Arc<Mutex<dyn Agent>>]) {
+    pub(super) fn opened(&mut self, agents: &BTreeSet<AgentId>) {
         self.replayed(agents);
         self.pending = None;
         self.behind = None;
@@ -144,20 +140,9 @@ impl Epochs {
 
     /// Records a replayed allocation lent to `agents`: an epoch passed, but what
     /// waits was not answered — it opens its epoch once the replay is over.
-    pub(super) fn replayed(&mut self, agents: &[Arc<Mutex<dyn Agent>>]) {
-        self.agents = agents.iter().map(Arc::downgrade).collect();
+    pub(super) fn replayed(&mut self, agents: &BTreeSet<AgentId>) {
+        self.agents.clone_from(agents);
         self.ticks_since = 0;
         self.opened_any = true;
     }
-}
-
-/// Returns whether `agents` are exactly the agents `known` refers to: as many, each
-/// one of them, and none of those gone.
-fn same_agents(agents: &[Arc<Mutex<dyn Agent>>], known: &[Weak<Mutex<dyn Agent>>]) -> bool {
-    agents.len() == known.len()
-        && known.iter().all(|weak| weak.strong_count() > 0)
-        && agents.iter().all(|agent| {
-            let agent = Arc::downgrade(agent);
-            known.iter().any(|weak| weak.ptr_eq(&agent))
-        })
 }

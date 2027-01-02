@@ -124,10 +124,7 @@ impl<D: CopyDevice> CopyRequest<D> {
 
     /// Files the request on `channel`; returns `false` when the channel, full, refused it.
     pub fn file_on(self, channel: &Channel<CopyRequest<D>>) -> bool {
-        // `send` says nothing of a full channel: its count of refusals does.
-        let dropped = channel.dropped();
-        channel.send(self);
-        channel.dropped() == dropped
+        channel.send(self)
     }
 
     /// Returns the channel the runner files the copies of `D` on, holding at most [`COPY_BACKLOG`].
@@ -232,11 +229,7 @@ fn make_off_frame<'a, R: MadeOffFrame>(
                 Ok(Ok(copy)) => Outcome::Made(AssetHandle::new(copy)),
                 Ok(Err(refusal)) => Outcome::Refused(refusal),
                 Err(panic) => {
-                    let why = panic
-                        .downcast_ref::<&str>()
-                        .map(|why| (*why).to_owned())
-                        .or_else(|| panic.downcast_ref::<String>().cloned())
-                        .unwrap_or_else(|| "no message".to_owned());
+                    let why = khora_core::util::panics::panic_text(&*panic);
                     Outcome::Refused(ResidencyError::refused(
                         R::NAME,
                         format!("making the copy panicked: {why}"),

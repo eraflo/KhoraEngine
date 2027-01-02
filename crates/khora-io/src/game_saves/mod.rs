@@ -18,15 +18,14 @@
 
 mod on_disk;
 
-use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use khora_core::event::{Channel, Supersedes, WhenFull};
 use khora_core::sync::LockExt;
+use khora_core::util::panics::caught;
 use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::record::ReportEntry;
@@ -204,10 +203,8 @@ impl GameSaveHub {
         };
         let path = &request.save.path;
         // A stamp source or a component that panics fails this save alone.
-        let outcome = catch_unwind(AssertUnwindSafe(|| write(&request))).unwrap_or_else(|panic| {
-            let why = format!("saving panicked: {}", message(&*panic));
-            Err(not_written(path, why))
-        });
+        let outcome = caught(|| write(&request))
+            .unwrap_or_else(|why| Err(not_written(path, format!("saving panicked: {why}"))));
         // Not swallowed: a host that takes no outcome still sees it in the log.
         match &outcome {
             Ok(SaveEnd::Written(left_out)) => {
@@ -275,17 +272,9 @@ fn write(request: &GameSaveRequest) -> GameSaveOutcome {
 /// A component whose drop panics there leaves the values it had not let go, and stops no one.
 fn let_go(request: GameSaveRequest) {
     let name = request.save.path.display().to_string();
-    if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(request))) {
-        let why = message(&*panic);
+    if let Err(why) = caught(|| drop(request)) {
         log::warn!("game save {name}: a component panicked as its photo was let go: {why}");
     }
-}
-
-/// Returns what a panic said.
-fn message(panic: &(dyn Any + Send)) -> String {
-    let text = panic.downcast_ref::<&str>().map(|why| (*why).to_owned());
-    text.or_else(|| panic.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "no message".to_owned())
 }
 
 fn not_written(path: &Path, why: String) -> SerializationServiceError {

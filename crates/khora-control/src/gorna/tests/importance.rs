@@ -38,7 +38,7 @@ fn upgraded(allocation: &Allocation, name: &'static str) -> bool {
 }
 
 /// One round of 10.5 ms: both 2 ms floors fit, and one upgrade to 8 ms.
-fn share(agents: &[Arc<Mutex<dyn Agent>>], policies: Policies) -> Allocation {
+fn share(agents: &[Arc<HeldAgent>], policies: Policies) -> Allocation {
     Ask::of(10.5, Trigger::Refresh)
         .under(policies)
         .run(&mut arbitrator(), agents)

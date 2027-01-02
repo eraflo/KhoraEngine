@@ -76,7 +76,7 @@ fn what_a_load_brings_goes_to_the_active_zone() {
 
     let mut world = World::new();
     world.set_active_zone(Some(zone(1)));
-    let prepared = prepare(&mut world, record.clone()).expect("prepared");
+    let prepared = prepare(&mut world, &record).expect("prepared");
     world.set_active_zone(Some(zone(2)));
     let brought = prepared.commit(&mut world, Identity::Keep).entities;
     assert_eq!(brought.len(), 3);

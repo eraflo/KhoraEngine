@@ -34,6 +34,41 @@ pub struct PerDevice<T> {
     pub other: T,
 }
 
+impl<T: Copy> PerDevice<T> {
+    /// Returns each device's value as `f` makes it.
+    pub fn map<U>(&self, f: impl Fn(T) -> U) -> PerDevice<U> {
+        self.with(self, |value, _| f(value))
+    }
+
+    /// Returns what `f` makes of each device's value here and in `other`.
+    pub fn with<U: Copy, V>(&self, other: &PerDevice<U>, f: impl Fn(T, U) -> V) -> PerDevice<V> {
+        PerDevice {
+            cpu: f(self.cpu, other.cpu),
+            gpu: f(self.gpu, other.gpu),
+            npu: f(self.npu, other.npu),
+            other: f(self.other, other.other),
+        }
+    }
+
+    /// Returns whether no device's value is over the one of `limit`.
+    pub fn is_within(&self, limit: &Self) -> bool
+    where
+        T: PartialOrd,
+    {
+        Device::ALL
+            .iter()
+            .all(|device| device.get(self) <= device.get(limit))
+    }
+
+    /// Returns the value of the device that has the most.
+    pub fn most(&self) -> T
+    where
+        T: Ord,
+    {
+        self.cpu.max(self.gpu).max(self.npu).max(self.other)
+    }
+}
+
 /// One value per link between devices.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PerLink<T> {

@@ -12,7 +12,8 @@ HDR/tone mapping, post-processing, GPU occupancy and synchronization (no Vulkan 
   `RenderFamily`, agent `renderer`); shadows `shadows/` (`ShadowsLane`, family `shadows`); overlays
   `overlay/{grid,wireframe,gizmo}/` (`GridLane`, `WireframeLane`, `GizmoLane`, one family each); `skybox/`, `ui/`.
   Each family folder holds its `registration.rs`; every family's agent is the one `LaneAgent`, and the
-  chosen lane runs as the family's layer.
+  chosen lane runs as the family's layer. What they build alike is in `util/` (`TargetPipeline`, `Block`, `camera_uniforms`,
+  `target_state.rs` for depth and blending, `single_uniform_layout`): look there before writing a layout or a state.
 - Device copies of assets are residencies (`crates/khora-data/src/residency/`: meshes, textures, materials, UI images on
   atlas pages, fonts on the text backends), made off the frame by the residency runner,
   read by a lane through its `#[resource]` inputs (`AssetStore`), never built by the lane; pass order is `register_pass!` (`crates/khora-data/src/render/frame_graph.rs`).

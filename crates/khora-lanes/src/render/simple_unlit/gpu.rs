@@ -23,71 +23,37 @@ use crate::render::util::dynamic_uniform_ring_buffer::{
 use crate::render::util::target_state::{
     scene_color_targets, scene_depth_state, scene_multisample,
 };
-use crate::render::util::{DynamicUniformRingBuffer, UniformRingBuffer};
+use crate::render::util::{
+    single_uniform_layout, DynamicUniformRingBuffer, TargetPipeline, UniformRingBuffer,
+};
 use khora_core::lane::io::TargetKey;
+use khora_core::renderer::api::command::BindGroupLayoutEntry;
 use khora_core::renderer::api::gpu_scene::{Mesh, ModelUniforms};
 use khora_core::renderer::api::material::MaterialUniforms;
 use khora_core::renderer::api::pipeline::enums::PrimitiveTopology;
 use khora_core::renderer::api::pipeline::{
-    LayoutKey, LayoutSpec, PipelineSpec, PrimitiveStateDescriptor, RenderPipelineId,
+    LayoutKey, LayoutSpec, PipelineSpec, PrimitiveStateDescriptor,
 };
 use khora_core::renderer::api::resource::CameraUniformData;
 use khora_core::renderer::api::shader::ShaderVariantKey;
+use khora_core::renderer::api::util::ShaderStageFlags;
 use khora_core::renderer::error::RenderError;
 use khora_core::renderer::traits::PipelineSystem;
 use khora_core::renderer::GraphicsDevice;
 
-/// The cache label of the unlit per-draw model layout.
-const UNLIT_MODEL_LAYOUT_LABEL: &str = "simple_unlit_model_layout";
-
 /// The cache label of the unlit per-draw material layout.
 const UNLIT_MATERIAL_LAYOUT_LABEL: &str = "simple_unlit_material_layout";
-
-/// Returns the group-1 (model) layout: one dynamic-offset uniform buffer.
-fn unlit_model_layout_entries() -> Vec<khora_core::renderer::api::command::BindGroupLayoutEntry> {
-    use khora_core::renderer::api::command::{
-        BindGroupLayoutEntry, BindingType, BufferBindingType,
-    };
-    use khora_core::renderer::api::gpu_scene::ModelUniforms;
-    use khora_core::renderer::api::util::ShaderStageFlags;
-    vec![BindGroupLayoutEntry {
-        binding: 0,
-        visibility: ShaderStageFlags::VERTEX,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: true,
-            min_binding_size: std::num::NonZeroU64::new(std::mem::size_of::<ModelUniforms>() as u64),
-        },
-    }]
-}
 
 /// Returns the group-2 (material) layout: one dynamic-offset uniform buffer.
 ///
 /// The unlit material has no textures, so it does not use the shared material layout.
-fn unlit_material_layout_entries() -> Vec<khora_core::renderer::api::command::BindGroupLayoutEntry>
-{
-    use khora_core::renderer::api::command::{
-        BindGroupLayoutEntry, BindingType, BufferBindingType,
-    };
-    use khora_core::renderer::api::material::MaterialUniforms;
-    use khora_core::renderer::api::util::ShaderStageFlags;
-    vec![BindGroupLayoutEntry {
-        binding: 0,
-        visibility: ShaderStageFlags::FRAGMENT,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: true,
-            min_binding_size: std::num::NonZeroU64::new(
-                std::mem::size_of::<MaterialUniforms>() as u64
-            ),
-        },
-    }]
+fn unlit_material_layout_entries() -> Vec<BindGroupLayoutEntry> {
+    single_uniform_layout(ShaderStageFlags::FRAGMENT, true)
 }
 
 /// Returns the unlit lane's pipeline for a target of `key`.
 ///
-/// The shared camera layout, then the lane's own model and material layouts,
-/// which its rings are built against.
+/// The shared camera and model layouts, then the lane's own material layout.
 fn pipeline_spec(key: TargetKey) -> PipelineSpec {
     PipelineSpec {
         label: "SimpleUnlit Pipeline",
@@ -95,10 +61,7 @@ fn pipeline_spec(key: TargetKey) -> PipelineSpec {
         variant: ShaderVariantKey::empty(),
         bind_group_layouts: vec![
             LayoutSpec::Named(LayoutKey::Camera),
-            LayoutSpec::Inline {
-                label: UNLIT_MODEL_LAYOUT_LABEL,
-                entries: Cow::Owned(unlit_model_layout_entries()),
-            },
+            LayoutSpec::Named(LayoutKey::Model),
             LayoutSpec::Inline {
                 label: UNLIT_MATERIAL_LAYOUT_LABEL,
                 entries: Cow::Owned(unlit_material_layout_entries()),
@@ -123,8 +86,7 @@ pub(super) struct UnlitGpu {
     pub(super) camera_ring: UniformRingBuffer,
     pub(super) model_ring: DynamicUniformRingBuffer,
     pub(super) material_ring: DynamicUniformRingBuffer,
-    /// The pipeline and the key it was built for; `None` until a target is known.
-    pub(super) pipeline: Option<(TargetKey, RenderPipelineId)>,
+    pub(super) pipeline: TargetPipeline,
 }
 
 impl UnlitGpu {
@@ -137,11 +99,7 @@ impl UnlitGpu {
     ) -> Result<Self, RenderError> {
         let variant = ShaderVariantKey::empty();
         let camera_layout = pipelines.layout(device, LayoutKey::Camera, &variant)?;
-        let model_layout = pipelines.inline_layout(
-            device,
-            UNLIT_MODEL_LAYOUT_LABEL,
-            &unlit_model_layout_entries(),
-        )?;
+        let model_layout = pipelines.layout(device, LayoutKey::Model, &variant)?;
         let material_layout = pipelines.inline_layout(
             device,
             UNLIT_MATERIAL_LAYOUT_LABEL,
@@ -191,7 +149,7 @@ impl UnlitGpu {
             camera_ring,
             model_ring,
             material_ring,
-            pipeline: None,
+            pipeline: TargetPipeline::default(),
         })
     }
 
@@ -202,11 +160,8 @@ impl UnlitGpu {
         pipelines: &dyn PipelineSystem,
         key: TargetKey,
     ) -> Result<(), RenderError> {
-        if self.pipeline.map(|(built_for, _)| built_for) != Some(key) {
-            let pipeline = pipelines.pipeline(device, &pipeline_spec(key))?;
-            self.pipeline = Some((key, pipeline));
-        }
-        Ok(())
+        self.pipeline
+            .retarget(device, pipelines, Some(key), pipeline_spec)
     }
 
     /// Gives the rings back to the device.

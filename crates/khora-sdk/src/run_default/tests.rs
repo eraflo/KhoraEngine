@@ -1962,12 +1962,12 @@ fn the_runtime_these_tests_boot_reads_no_profile_from_the_home_folder() {
     }
     let first = first.expect("the DCC opened its first epoch");
 
-    let seeded = !first.corrections.is_empty()
-        && (first.corrections.iter()).all(|(_, _, c)| (c.factor - 7.0).abs() < 1e-6);
+    let seeded = !first.decision.corrections.is_empty()
+        && (first.decision.corrections.iter()).all(|(_, _, c)| (c.factor - 7.0).abs() < 1e-6);
     assert!(
         !seeded,
         "the profile in the home folder seeded the runtime: {:?}",
-        first.corrections
+        first.decision.corrections
     );
 }
 

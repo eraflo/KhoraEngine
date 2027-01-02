@@ -150,7 +150,7 @@ fn load(
     mut scripts: World,
 ) -> (World, Vec<ReportEntry>, Vec<ReportEntry>) {
     let (record, composed) = compose_reporting(level, game, stamps).expect("the game composes");
-    let applied = prepare_game(&mut scripts, record)
+    let applied = prepare_game(&mut scripts, &record)
         .expect("the game loads")
         .commit(&mut scripts, Identity::Keep);
     (scripts, composed, applied.report.entries)

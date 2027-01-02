@@ -289,10 +289,11 @@ A prepare needs no `World`. It reads a **`LoadCatalog`** — what a load needs t
 know of the world's components, taken with `World::load_catalog()` — and holds
 its ids through a **`ReservationHold`** (`World::hold_reservations()`), so it
 can run on another thread while frames go on:
-`prepare_with(&catalog, hold, record)`, and `prepare_game_with` for a game. The catalogue has a **generation**
+`prepare_with(&catalog, hold, record)`, and `prepare_save_with` for a game. The catalogue has a **generation**
 that moves when a component is registered, declared, relaid out, moved, or given
-another provenance; a commit compares the load's with the world's to know
-whether to prepare it again, as it does for every load.
+another provenance. A commit compares the load's with the world's: a load that
+is **stale** adds nothing and reports `NotLoaded`, and who asked for it prepares
+it again. The hub below does so by itself.
 
 A tool or a game that loads a scene while frames run **files** it with the
 **`SceneLoadHub`** (`khora-io/src/scene_loads/mod.rs`):
@@ -566,14 +567,12 @@ are staged outside the pages. A failure in prepare drops the hold, which returns
 the ids, so *W* is unchanged. Commit has no failing step once the load is current
 for the world: every check that could fail ran in prepare, against the same
 components. The catalogue's generation tells whether it is: a load prepared
-against generation *g* is current iff the world's is still *g*. A load that is not
-is prepared again from the source it keeps — every load does, wherever it was
-prepared — against the world as it is, so the commit that follows is of a current
-load; a failure there adds nothing and reports `NotLoaded`. The loads that keep
-no source, `apply`'s and an imprint's, are prepared and committed under one
-exclusive borrow of the world: nothing runs in between to move *g*, so they are
-current by construction (were one not, its commit would add nothing rather than
-land stale values). A current load's commit brings every reserved id to life and places
+against generation *g* is current iff the world's is still *g*. The commit of one
+that is not drops its hold, adds nothing and reports `NotLoaded`: *W* is unchanged.
+A load filed with the hub is checked before its commit, and prepared again from its
+request while it is not current, so the one that lands is. A load prepared and
+committed under one exclusive borrow of the world is current by construction:
+nothing runs in between to move *g*. A current load's commit brings every reserved id to life and places
 every staged row. ∎
 
 **Identity.** Under `Identity::Keep`, the saved id *p* of an entity is kept iff no

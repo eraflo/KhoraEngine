@@ -118,6 +118,7 @@ fn the_dcc_records_each_epochs_allocation() {
     assert!(!trace.epochs.is_empty(), "recording captured an epoch");
     assert!(
         trace.epochs.iter().all(|epoch| epoch
+            .decision
             .allocation
             .envelopes
             .iter()
@@ -775,21 +776,21 @@ fn the_dcc_journals_why_it_decided() {
     assert!(recorded, "the first epoch was journaled");
     let first = first.expect("the first record");
     assert_ne!(
-        first.allocation.trigger,
+        first.decision.allocation.trigger,
         Trigger::Safety,
         "the floor fits the frame: {:?}",
-        first.allocation
+        first.decision.allocation
     );
     assert_eq!(
-        first.why.by,
+        first.decision.why.by,
         khora_core::agent::gorna::protocol::DecidedBy::Greedy,
         "{:?}",
-        first.why
+        first.decision.why
     );
     assert_eq!(
-        first.why.trigger, first.allocation.trigger,
+        first.decision.why.trigger, first.decision.allocation.trigger,
         "{:?}",
-        first.why
+        first.decision.why
     );
 }
 
@@ -848,11 +849,14 @@ fn the_journal_records_each_epochs_inputs() {
         .first()
         .cloned()
         .expect("the renderer was asked");
-    assert_eq!(first.allocation.trigger, Trigger::Initial);
-    assert_eq!(first.target, asked.target, "the target the round shared");
+    assert_eq!(first.decision.allocation.trigger, Trigger::Initial);
+    assert_eq!(
+        first.decision.target, asked.target,
+        "the target the round shared"
+    );
     assert!(
         first.offers.iter().any(|offer| offer.agent == renderer
-            && offer.epoch == first.allocation.epoch
+            && offer.epoch == first.decision.allocation.epoch
             && !offer.rows.is_empty()),
         "the renderer's offer for the epoch: {:?}",
         first.offers
@@ -1071,16 +1075,16 @@ fn a_recorded_epoch_keeps_what_its_round_read() {
         "each agent's importance, in the agents' order"
     );
     assert_eq!(
-        first.corrections.len(),
+        first.decision.corrections.len(),
         2,
         "one correction per row offered: {:?}",
-        first.corrections
+        first.decision.corrections
     );
     let correction_of = |agent: AgentId| {
-        (first.corrections.iter())
+        (first.decision.corrections.iter())
             .find(|(named, row, _)| *named == agent && *row == StrategyId::LowPower)
             .map(|(_, _, correction)| *correction)
-            .unwrap_or_else(|| panic!("{agent}'s floor in {:?}", first.corrections))
+            .unwrap_or_else(|| panic!("{agent}'s floor in {:?}", first.decision.corrections))
     };
     let learned = correction_of(renderer);
     assert!(
@@ -1383,13 +1387,20 @@ fn a_rule_set_while_a_round_is_open_is_the_next_rounds() {
     dcc.stop();
 
     let first = &recorded[0];
-    assert!(first.allocation.pins.is_empty(), "{:?}", first.allocation);
+    assert!(
+        first.decision.allocation.pins.is_empty(),
+        "{:?}",
+        first.decision.allocation
+    );
     assert!(first.policies.is_empty(), "{:?}", first.policies);
     assert!(first.hints.is_empty(), "{:?}", first.hints);
     assert!(followed, "the change opened no round: {recorded:?}");
     let next = &recorded[1];
-    assert_eq!(next.allocation.trigger, Trigger::PolicyChanged);
-    assert_eq!(next.allocation.pins, vec![(renderer, StrategyId::LowPower)]);
+    assert_eq!(next.decision.allocation.trigger, Trigger::PolicyChanged);
+    assert_eq!(
+        next.decision.allocation.pins,
+        vec![(renderer, StrategyId::LowPower)]
+    );
     assert_eq!(next.policies, vec![(renderer, pin)]);
     assert_eq!(next.hints.len(), 1, "{:?}", next.hints);
     assert_eq!(next.hints[0].1.cap_ms, Some(12.0));

@@ -80,13 +80,12 @@ impl DecodeQueue {
         }
         let generation = self.generations.now();
         self.pending.insert(key, generation);
-        let dropped = self.requests.dropped();
-        self.requests.send(DecodeRequest {
+        let is_filed = self.requests.send(DecodeRequest {
             uuid,
             type_id,
             generation,
         });
-        if self.requests.dropped() != dropped {
+        if !is_filed {
             self.pending.remove(&key);
             self.reconcile = true;
             log::warn!("asset {uuid}: the decode backlog is full, asked for again later");

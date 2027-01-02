@@ -164,7 +164,7 @@ fn moved() -> (SceneRecord, SaveRecord) {
 fn load(level: &SceneRecord, save: &SaveRecord) -> Result<World, LoadFailure> {
     let mut world = World::new();
     let record = compose(level, save, &NoStamps)?;
-    prepare_game(&mut world, record)?.commit(&mut world, Identity::Keep);
+    prepare_game(&mut world, &record)?.commit(&mut world, Identity::Keep);
     Ok(world)
 }
 

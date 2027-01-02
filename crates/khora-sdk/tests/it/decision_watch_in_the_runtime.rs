@@ -18,19 +18,24 @@
 use std::time::Duration;
 
 use crate::rig::{boot, resource, App};
-use khora_sdk::khora_core::agent::gorna::protocol::{Epoch, Trigger};
-use khora_sdk::khora_core::agent::gorna::{DecisionView, DecisionWatch};
+use khora_sdk::khora_core::agent::gorna::protocol::{Allocation, Epoch, Trigger};
+use khora_sdk::khora_core::agent::gorna::{DecisionView, DecisionWatch, EpochDecision};
 use khora_sdk::Runtime;
 
 /// A decision no round of the engine would publish: of epoch `epoch`, far
 /// beyond any the DCC opens in a test, opened by a policy change and replayed.
 fn a_marked_decision(epoch: u64) -> DecisionView {
     DecisionView {
-        epoch: Epoch(epoch),
-        trigger: Trigger::PolicyChanged,
-        target: Duration::from_micros(12_345),
+        decision: EpochDecision {
+            allocation: Allocation {
+                epoch: Epoch(epoch),
+                trigger: Trigger::PolicyChanged,
+                ..Allocation::default()
+            },
+            target: Duration::from_micros(12_345),
+            ..EpochDecision::default()
+        },
         replayed: true,
-        ..DecisionView::default()
     }
 }
 

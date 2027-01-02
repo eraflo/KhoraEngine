@@ -256,11 +256,10 @@ fn a_place_taking_or_dropping_a_fixed_step_moves_its_family() {
     );
 }
 
-/// **An agent the scheduler could not meet is looked for again every frame.**
-/// `shy` is registered poisoned, so it is not met and does not run; its
-/// poison cleared, the next frame meets it and runs it, in its order.
+/// **An agent a panic poisoned before its first frame runs in its order**, as
+/// one poisoned later does: its place runs its layer, whoever holds its lock.
 #[test]
-fn an_agent_not_met_yet_is_looked_for_again() {
+fn an_agent_poisoned_before_its_first_frame_runs_in_its_order() {
     let log = RunLog::default();
     let registry = Arc::new(Mutex::new(AgentRegistry::new()));
     let shy = hosted(Logged::new("shy", 2.0, &log));
@@ -272,7 +271,7 @@ fn an_agent_not_met_yet_is_looked_for_again() {
     let poisoner = Arc::clone(&shy);
     let _ = std::thread::spawn(move || {
         let _held = poisoner.lock();
-        panic!("poisons the agent before the scheduler meets it");
+        panic!("poisons the agent before its first frame");
     })
     .join();
     assert!(shy.is_poisoned());
@@ -281,11 +280,7 @@ fn an_agent_not_met_yet_is_looked_for_again() {
     let runtime = Arc::new(Runtime::new());
 
     scheduler.run_frame(&mut world, Arc::clone(&runtime));
-    assert_eq!(ran(&log), vec!["bold"], "`shy` is not met");
-
-    shy.clear_poison();
-    scheduler.run_frame(&mut world, Arc::clone(&runtime));
-    assert_eq!(ran(&log), vec!["shy", "bold"], "met now, in its order");
+    assert_eq!(ran(&log), vec!["shy", "bold"]);
 }
 
 /// **A frame orders an agent whose Hard dependencies changed after it was

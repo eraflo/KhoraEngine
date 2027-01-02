@@ -151,7 +151,7 @@ fn family_of(count: u32) -> SceneRecord {
 fn prepared(world: &World, level: &SceneRecord, zone: Option<ZoneId>) -> Prepared {
     let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
     let Some(zone) = zone else {
-        return prepare_with(&catalog, hold, level.clone()).expect("prepares");
+        return prepare_with(&catalog, hold, level).expect("prepares");
     };
     let file = write_scene_file(level, &CompactEncoding).expect("encodes");
     let opening = ZoneOpening {

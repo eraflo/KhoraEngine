@@ -122,7 +122,7 @@ fn a_save_loads_when_the_stamp_of_a_copy_made_in_play_moves_a_part_under_another
     let save = capture_save(&world, AssetUUID::new(), &level, &before).expect("the game saves");
     let loaded = compose(&level, &save, &after).and_then(|record| {
         let mut loaded = World::new();
-        prepare_game(&mut loaded, record)?.commit(&mut loaded, Identity::Keep);
+        prepare_game(&mut loaded, &record)?.commit(&mut loaded, Identity::Keep);
         Ok(loaded)
     });
     assert_all_there(loaded, &world);

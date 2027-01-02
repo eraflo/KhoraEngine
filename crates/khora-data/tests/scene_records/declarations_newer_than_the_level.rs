@@ -87,7 +87,7 @@ fn a_save_keeps_what_play_wrote_in_a_field_the_level_never_declared() {
     let save = capture_save(&playing, AssetUUID::new(), &level, &NoStamps).expect("the game saves");
     let (record, report) = compose_reporting(&level, &save, &NoStamps).expect("composes");
     let mut loaded = today();
-    prepare_game(&mut loaded, record)
+    prepare_game(&mut loaded, &record)
         .expect("the game loads")
         .commit(&mut loaded, Identity::Keep);
 
@@ -150,7 +150,7 @@ fn loaded_over(
     mut scripts: World,
 ) -> (World, Vec<ReportEntry>) {
     let (record, mut report) = compose_reporting(level, save, &NoStamps).expect("composes");
-    let applied = prepare_game(&mut scripts, record)
+    let applied = prepare_game(&mut scripts, &record)
         .expect("the game loads")
         .commit(&mut scripts, Identity::Keep);
     report.extend(applied.report.entries);

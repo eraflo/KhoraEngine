@@ -16,11 +16,11 @@
 
 use khora_core::ecs::entity::EntityId;
 
-use super::compose::Apart;
 use super::leaf_path::{LeafPath, LeafStep};
 use super::leaves::{fields_mut, variant_mut};
 use crate::ecs::{Name, World};
 use crate::scene::component_registration::{component_to_record, ComponentRegistration};
+use crate::scene::declared_cells::AsTheyAre;
 use crate::scene::record::{EntityRef, Record, ReferenceWriter, ReportKind};
 
 /// Where a path leads today.
@@ -167,7 +167,7 @@ fn lacks(
         return false;
     };
     let name = std::mem::replace(held, variant.to_owned());
-    let read = (registration.stage)(component, &mut Apart);
+    let read = (registration.stage)(component, &mut AsTheyAre);
     if let Some(held) = variant_mut(component, path) {
         *held = name;
     }
@@ -182,7 +182,7 @@ fn is_read_as(
     name: &LeafStep,
     former: &str,
 ) -> bool {
-    let Ok(staged) = (registration.stage)(component, &mut Apart) else {
+    let Ok(staged) = (registration.stage)(component, &mut AsTheyAre) else {
         return false;
     };
     let mut path = path.clone();

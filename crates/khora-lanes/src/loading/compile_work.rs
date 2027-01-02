@@ -25,8 +25,8 @@ use khora_script::toolchain::{
     CompileDone, CompileRequest, Recompiled, ScriptCompiler, ScriptDeclarations,
 };
 
-use super::work::catch_unit;
 use super::LoadingFamily;
+use khora_core::util::panics::caught;
 
 /// What compiling one module costs on the host, about, before the runs
 /// measure it: a parse, a check and an emit of a few hundred lines.
@@ -109,7 +109,7 @@ impl Work for CompileWork {
             // A compiler that panics fails this root alone: the loads taken
             // beside it are staged all the same.
             let (compiled, lease, outcome) =
-                match catch_unit(|| inputs.compiler.compile_leased(request)) {
+                match caught(|| inputs.compiler.compile_leased(request)) {
                     Ok((compiled, lease)) => {
                         let programs = compiled.programs();
                         (compiled, lease, Ok(programs))

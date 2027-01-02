@@ -193,20 +193,12 @@ impl World {
     /// Two worlds of the same seed number their entities alike, in the order
     /// they are asked: for a replay, or a test.
     pub fn with_identity_seed(seed: u64) -> Self {
-        let mut world = Self {
-            entities: Shared::new(EntityStore::new()),
-            storage: StorageManager::new(ComponentRegistry::default()),
-            domain_epochs: [0; SemanticDomain::COUNT],
-            identity: identity::IdentityCell::seeded(seed),
-            nowhere: None,
-            reserver: std::sync::Arc::new(khora_core::ecs::EntityReserver::new()),
-            instance_id: next_instance_id(),
-            clock: clock::WorldClock::default(),
-            load_catalog: std::sync::Mutex::new(None),
-            laid: Vec::new(),
-            returned_at: crate::ecs::Tick::default(),
-            departures: Default::default(),
-        };
+        let mut world = Self::holding(
+            Shared::new(EntityStore::new()),
+            StorageManager::new(ComponentRegistry::default()),
+            identity::IdentityCell::seeded(seed),
+            clock::WorldClock::default(),
+        );
         // The entity a reference to nothing names exists from the start: a
         // load prepared off the frame names it without touching the world.
         world.nowhere();
@@ -232,6 +224,31 @@ impl World {
         }
 
         world
+    }
+
+    /// Returns a world of its own over `entities` and their rows in `storage`.
+    ///
+    /// No sheet is laid on it, and nothing is reserved, was written or left.
+    fn holding(
+        entities: Shared<EntityStore>,
+        storage: StorageManager,
+        identity: identity::IdentityCell,
+        clock: clock::WorldClock,
+    ) -> Self {
+        Self {
+            entities,
+            storage,
+            domain_epochs: [0; SemanticDomain::COUNT],
+            identity,
+            nowhere: None,
+            reserver: std::sync::Arc::new(khora_core::ecs::EntityReserver::new()),
+            instance_id: next_instance_id(),
+            clock,
+            load_catalog: std::sync::Mutex::new(None),
+            laid: Vec::new(),
+            returned_at: crate::ecs::Tick::default(),
+            departures: Default::default(),
+        }
     }
 
     /// Returns the [`SemanticDomain`] a component type was registered with, if any.

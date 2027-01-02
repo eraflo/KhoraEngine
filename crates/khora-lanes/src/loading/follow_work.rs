@@ -21,8 +21,8 @@ use khora_core::lane::Leases;
 use khora_data::scene::{FollowRequest, PreparedFollow};
 use khora_macros::{LaneInputs, LaneOutputs};
 
-use super::work::catch_unit;
 use super::LoadingFamily;
+use khora_core::util::panics::caught;
 
 /// What one follow is priced at before any is measured: a stamp of a few
 /// hundred entities, read twice and compared.
@@ -65,7 +65,7 @@ impl Work for FollowWork {
         for request in follows {
             let again = request.clone();
             // A decoder that panics refuses the stamps, as one that does not read.
-            let prepared = catch_unit(|| request.prepare())
+            let prepared = caught(|| request.prepare())
                 .unwrap_or_else(|why| again.refuse(&format!("reading it panicked: {why}")));
             let lease = prepared.lease();
             outputs.prepared.push(vec![prepared], Some(lease));

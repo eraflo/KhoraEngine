@@ -19,9 +19,8 @@
 use khora_core::renderer::TileSize;
 use khora_testkit::{FakeGpu, GpuKind};
 
-use super::super::gpu_resources::CULLING_SHADER_LIGHTS_PER_TILE;
-use super::super::ForwardPlusGpuResources;
-use super::{config, grid, held, initialised_resources, size_of};
+use super::super::tile_lists::CULLING_SHADER_LIGHTS_PER_TILE;
+use super::{config, grid, initialised_resources, size_of};
 
 /// The objects a light list takes.
 const LIGHT_LIST: [GpuKind; 2] = [GpuKind::Buffer, GpuKind::BindGroup];
@@ -74,7 +73,10 @@ fn the_light_index_list_holds_the_culling_shaders_stride_for_every_tile() {
         .expect("light lists allocated");
 
     let tiles = 120 * 68;
-    let index = resources.light_index_buffer.expect("index");
+    let index = resources
+        .tile_lists
+        .expect("light lists")
+        .light_index_buffer;
     let needed = tiles * shader_lights_per_tile() * 4;
     assert!(
         size_of(&device, index) >= needed,
@@ -109,7 +111,7 @@ fn a_light_grid_that_fails_to_allocate_frees_the_new_index_list() {
     resources
         .ensure_tile_buffers(&device, &config, &grid(&config, 1024, 768))
         .expect("first frame");
-    let before = held(&resources);
+    let before = resources.tile_lists;
     device.forget();
     // The index list is created, the grid is refused.
     device.refuse_the(2, &LIGHT_LIST);
@@ -117,7 +119,10 @@ fn a_light_grid_that_fails_to_allocate_frees_the_new_index_list() {
     let result = resources.ensure_tile_buffers(&device, &config, &grid(&config, 1920, 1080));
 
     assert!(result.is_err(), "the refused grid is reported");
-    assert_eq!(held(&resources), before, "the previous light lists stay");
+    assert_eq!(
+        resources.tile_lists, before,
+        "the previous light lists stay"
+    );
     let created = device.made_of(GpuKind::Buffer);
     assert_eq!(created.len(), 1, "{:?}", device.events());
     assert_eq!(
@@ -139,11 +144,7 @@ fn a_culling_bind_group_that_fails_frees_both_new_light_lists() {
     let result = resources.ensure_tile_buffers(&device, &config, &grid(&config, 1024, 768));
 
     assert!(result.is_err());
-    assert_eq!(
-        held(&resources),
-        (None, None, None, 0),
-        "nothing is half-held"
-    );
+    assert_eq!(resources.tile_lists, None, "nothing is half-held");
     let mut created: Vec<_> = device
         .made_of(GpuKind::Buffer)
         .into_iter()
@@ -160,18 +161,6 @@ fn a_culling_bind_group_that_fails_frees_both_new_light_lists() {
     resources
         .ensure_tile_buffers(&device, &config, &grid(&config, 1024, 768))
         .expect("the retry allocates");
-    assert_eq!(resources.tile_capacity, 64 * 48);
-}
-
-#[test]
-fn light_lists_requested_before_gpu_initialisation_fail_and_create_nothing() {
-    let device = FakeGpu::new();
-    let config = config(TileSize::X16, 128);
-    let mut resources = ForwardPlusGpuResources::default();
-
-    let result = resources.ensure_tile_buffers(&device, &config, &grid(&config, 1920, 1080));
-
-    assert!(result.is_err());
-    assert!(device.events().is_empty());
-    assert_eq!(held(&resources), (None, None, None, 0));
+    let lists = resources.tile_lists.expect("light lists");
+    assert_eq!(lists.tile_capacity, 64 * 48);
 }

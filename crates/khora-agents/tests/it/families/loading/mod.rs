@@ -64,7 +64,9 @@ use khora_data::scene::loading::{
     LoadKind, LoadTicket, PreparedLoad, SceneFetch, SceneLoadRequest, SceneLoading, SceneSource,
 };
 use khora_data::scene::saving::{GameSaveRequest, GameSaving};
-use khora_data::scene::{FollowRequest, NoStamps, PreparedFollow, SleepSweep, ZoneSheetRequest};
+use khora_data::scene::{
+    FollowRequest, LoadFailure, NoStamps, PreparedFollow, SleepSweep, ZoneSheetRequest,
+};
 use khora_io::scene_loads::{install_scene_loading, SceneLoadHub};
 use khora_io::serialization::SerializationService;
 use khora_lanes::loading::LOADING;
@@ -165,7 +167,13 @@ impl SceneLoading for WatchedLoading {
             PreparedLoad {
                 ticket: request.ticket,
                 replaces: true,
-                outcome: Err(format!("load {} prepared by the watch", request.ticket.0)),
+                outcome: Err(LoadFailure::new(format!(
+                    "load {} prepared by the watch",
+                    request.ticket.0
+                ))
+                .into()),
+                read_at: 0,
+                without: Vec::new(),
                 refile: None,
             },
             None,

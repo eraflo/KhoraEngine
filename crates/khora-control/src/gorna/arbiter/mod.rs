@@ -21,12 +21,12 @@ use khora_core::agent::gorna::{AgentId, StrategyId};
 use super::decide::{
     admit, allocation, floors, hold_to_plan, lever, slack_ms, weight, Admission, Bid, Plan, Round,
 };
-use problem::{value, Problem};
+use problem::{grown, value, Problem};
 use std::time::Duration;
 
 mod exact;
 mod greedy;
-mod problem;
+pub(super) mod problem;
 mod shield;
 
 pub(crate) use exact::Exact;
@@ -40,11 +40,8 @@ pub(crate) trait Proposer: Send + Sync {
     /// Returns the name the journal gives this proposer.
     fn name(&self) -> DecidedBy;
 
-    /// Returns the rows this proposer plans for `round`.
-    ///
-    /// `bids` are the round's bids in agent order; `base` is what admission
-    /// planned for each, in the same order.
-    fn propose(&self, round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> Proposal;
+    /// Returns the rows this proposer plans for `problem`.
+    fn propose(&self, problem: &Problem<'_>) -> Proposal;
 }
 
 /// A proposer's plan for a round.
@@ -53,7 +50,7 @@ pub(crate) struct Proposal {
     /// The row planned for each agent, as an index into its offer's rows;
     /// `None` where the agent offers no row to plan.
     ///
-    /// In the order of the bids the proposer was given.
+    /// In the order of the problem's bids.
     pub(crate) rows: Vec<Option<usize>>,
     /// The cutoff of the upgrades, for information only.
     pub(crate) price: Option<f32>,
@@ -179,14 +176,13 @@ impl Arbiter {
 
         // The problem every proposer plans and the shield checks: plans are
         // weighed, and lent, as it plans them.
-        let problem = Problem::of(round, &bids, &base);
-        let refs = problem.refs();
-        let planned_round = problem.round(round);
+        let grown = grown(round, &bids, &base);
+        let problem = Problem::of(round, &grown, &base);
         let mut best: Option<(f64, DecidedBy, Proposal)> = None;
         let mut refused = Vec::new();
         for proposer in &self.proposers {
-            let proposal = proposer.propose(round, &bids, &base);
-            if let Err(refusal) = Shield::check(round, &bids, &base, &proposal) {
+            let proposal = proposer.propose(&problem);
+            if let Err(refusal) = Shield::check(&problem, &proposal) {
                 log::debug!(
                     "GORNA: the {:?} proposal for epoch {:?} is refused: {refusal:?}",
                     proposer.name(),
@@ -195,7 +191,7 @@ impl Arbiter {
                 refused.push(proposer.name());
                 continue;
             }
-            let value = value(&planned_round, &refs, &planned(&base, &proposal));
+            let value = value(&problem.round, &problem.bids, &planned(&base, &proposal));
             if best.as_ref().is_none_or(|(kept, ..)| value > *kept) {
                 best = Some((value, proposer.name(), proposal));
             }
@@ -206,9 +202,9 @@ impl Arbiter {
                 let plans = planned(&base, &proposal);
                 (by, plans, proposal.price, proposal.rejected)
             }
-            None => (DecidedBy::Floors, base, None, Vec::new()),
+            None => (DecidedBy::Floors, base.clone(), None, Vec::new()),
         };
-        let mut allocation = allocation(&planned_round, &refs, &plans, price);
+        let mut allocation = allocation(&problem.round, &problem.bids, &plans, price);
         // Each agent runs the best row its envelope fits: the envelope is
         // held to the row planned, at the costs the agent quoted.
         hold_to_plan(&mut allocation.envelopes, &bids, &plans);
@@ -222,9 +218,9 @@ impl Arbiter {
             rejected,
         };
         Decision::of(
-            &planned_round,
+            &problem.round,
             round.target,
-            &refs,
+            &problem.bids,
             &plans,
             allocation,
             why,

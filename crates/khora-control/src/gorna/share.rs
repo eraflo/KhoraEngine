@@ -24,7 +24,7 @@ use khora_core::lane::cost::{Cost, Device};
 use super::admission::{critical_paths, held, late};
 use super::plan::{within, Plan};
 use super::round::{Bid, Round};
-use super::units::{busiest, fits_envelope, micros, micros_of_ms};
+use super::units::{fits_envelope, micros, micros_of_ms};
 
 /// Returns the allocation that lends `plans`.
 ///
@@ -172,11 +172,11 @@ fn above_floor(bid: &Bid, plan: &Plan, envelope: &Envelope) -> bool {
     if matches!(bid.mode, AdaptationMode::Manual(_)) || bid.late || bid.offer.rows.is_empty() {
         return false;
     }
-    let floor = busiest(&plan.floor.time);
+    let floor = plan.floor.time.most();
     bid.offer
         .rows
         .iter()
-        .filter(|row| busiest(&row.cost.time) > floor)
+        .filter(|row| row.cost.time.most() > floor)
         .any(|row| fits_envelope(&row.cost, envelope))
 }
 

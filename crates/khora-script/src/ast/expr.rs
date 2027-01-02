@@ -308,6 +308,26 @@ pub enum BinaryOp {
 }
 
 impl BinaryOp {
+    /// Returns the operator as a script writes it.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+            Self::Div => "/",
+            Self::Rem => "%",
+            Self::Eq => "==",
+            Self::NotEq => "!=",
+            Self::Less => "<",
+            Self::LessEq => "<=",
+            Self::Greater => ">",
+            Self::GreaterEq => ">=",
+            Self::And => "&&",
+            Self::Or => "||",
+            Self::Coalesce => "??",
+        }
+    }
+
     /// Returns the overloadable form, when there is one.
     ///
     /// `&&`, `||` and `??` return `None` — they are not overloadable, and this

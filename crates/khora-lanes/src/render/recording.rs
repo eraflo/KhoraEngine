@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Recording a lane's draw batches: the opaque scene pass and the blended one.
+//! Recording a lane's draw batches: the opaque scene pass and the blended one, and
+//! the attachments every pass over the scene is opened with.
 //!
 //! The scene is two passes so the engine can fold the sky between them. See the
 //! book: concepts/rendering.md, "Transparency, and the order it needs".
@@ -24,15 +25,16 @@ use khora_core::renderer::api::command::{
     RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp,
 };
 use khora_core::renderer::api::pipeline::RenderPipelineId;
+use khora_core::renderer::api::resource::TextureViewId;
 use khora_core::renderer::traits::{CommandEncoder, RenderPass, RenderPassError};
 
-/// Returns the colour attachment of a scene pass into `target`, cleared or loaded.
+/// Returns the colour attachment of a pass into `view`, cleared or loaded.
 pub(crate) fn scene_color(
-    target: &SceneTarget,
+    view: &TextureViewId,
     load: LoadOp<LinearRgba>,
 ) -> RenderPassColorAttachment<'_> {
     RenderPassColorAttachment {
-        view: &target.color,
+        view,
         resolve_target: None,
         ops: Operations {
             load,
@@ -43,14 +45,14 @@ pub(crate) fn scene_color(
     }
 }
 
-/// Returns the depth attachment of a scene pass into `target`, cleared to the far
-/// plane or loaded.
+/// Returns the depth attachment of a pass into `view`, cleared to the far plane or
+/// loaded.
 pub(crate) fn scene_depth(
-    target: &SceneTarget,
+    view: &TextureViewId,
     load: LoadOp<f32>,
 ) -> RenderPassDepthStencilAttachment<'_> {
     RenderPassDepthStencilAttachment {
-        view: &target.depth,
+        view,
         depth_ops: Some(Operations {
             load,
             store: StoreOp::Store,
@@ -74,11 +76,11 @@ pub(crate) fn record_clear(
     clear: LinearRgba,
     label: &'static str,
 ) -> Result<(), RenderPassError> {
-    let color = [scene_color(target, LoadOp::Clear(clear))];
+    let color = [scene_color(&target.color, LoadOp::Clear(clear))];
     let descriptor = RenderPassDescriptor {
         label: Some(label),
         color_attachments: &color,
-        depth_stencil_attachment: Some(scene_depth(target, LoadOp::Clear(1.0))),
+        depth_stencil_attachment: Some(scene_depth(&target.depth, LoadOp::Clear(1.0))),
     };
     // Dropping the pass ends it: the clear is recorded without a draw.
     encoder.begin_render_pass(&descriptor)?;
@@ -131,11 +133,11 @@ pub(crate) fn record_transparent_pass(
     if transparent_draws.is_empty() {
         return Ok(());
     }
-    let color = [scene_color(target, LoadOp::Load)];
+    let color = [scene_color(&target.color, LoadOp::Load)];
     let descriptor = RenderPassDescriptor {
         label: Some("Scene Transparent Pass"),
         color_attachments: &color,
-        depth_stencil_attachment: Some(scene_depth(target, LoadOp::Load)),
+        depth_stencil_attachment: Some(scene_depth(&target.depth, LoadOp::Load)),
     };
     let mut pass = encoder.begin_render_pass(&descriptor)?;
     pass.set_bind_group(0, camera_bind_group, &[]);

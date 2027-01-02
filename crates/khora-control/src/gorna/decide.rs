@@ -24,7 +24,7 @@ pub(crate) use super::admission::{admit, breach, critical_paths, floors, slack_m
 pub(crate) use super::plan::{weight, Plan};
 pub use super::round::{Bid, Round};
 pub(crate) use super::share::{allocation, hold_to_plan, lever};
-pub(crate) use super::units::{busiest, fits_envelope, micros};
+pub(crate) use super::units::{fits_envelope, micros};
 
 /// Returns the allocation for `round`, as the default arbiter decides it.
 ///

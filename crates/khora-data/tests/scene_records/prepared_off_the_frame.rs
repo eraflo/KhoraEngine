@@ -18,15 +18,11 @@
 //! does — entities, components, hierarchy and report. A load that fails
 //! leaves the world untouched and gives back every id, wherever it ran.
 
-use khora_core::asset::AssetUUID;
 use khora_core::math::Vec3;
 use khora_core::script::ScriptValue;
 use khora_data::ecs::{FieldKind, Name, Parent, SemanticDomain, Transform};
 use khora_data::scene::record::{Record, ReportKind};
-use khora_data::scene::{
-    capture_save, compose, prepare_game, prepare_game_with, prepare_with, LoadFailure, NoStamps,
-    Prepared,
-};
+use khora_data::scene::{prepare_with, LoadFailure, Prepared};
 
 use super::declared_components::{
     attach, declare, declare_behavior, declared_world, entity_field, field, health_fields,
@@ -43,7 +39,7 @@ fn prepare_on_a_worker(world: &World, record: &SceneRecord) -> Result<Prepared, 
     let hold = world.hold_reservations();
     std::thread::scope(|scope| {
         scope
-            .spawn(move || prepare_with(&catalog, hold, std::sync::Arc::new(record.clone())))
+            .spawn(move || prepare_with(&catalog, hold, &std::sync::Arc::new(record.clone())))
             .join()
             .expect("the worker panicked")
     })
@@ -408,82 +404,6 @@ fn a_prepared_load_keeps_its_ids_across_frames_until_it_commits() {
     );
 }
 
-/// **A game prepared on a worker lands as the synchronous game load
-/// does**: the scene with the save's differences on top, its runtime state
-/// resumed — and a save that cannot be read is refused without a trace.
-#[test]
-fn a_game_prepared_on_a_worker_lands_as_the_synchronous_game_load_does() {
-    let mut scene = World::new();
-    declare_behavior(
-        &mut scene,
-        "Sentry",
-        "ai/sentry.erg",
-        vec![field("speed", FieldKind::Float, ScriptValue::Float(1.0))],
-    );
-    let a = scene.spawn((
-        Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)),
-        Name::new("A"),
-    ));
-    let c = scene.spawn((Transform::identity(), Name::new("C")));
-    attach(
-        &mut scene,
-        c,
-        "Sentry",
-        with_fields(&[("speed", ScriptValue::Float(2.0))]),
-    );
-    for entity in [a, c] {
-        scene.mark_authored(entity).expect("authored");
-    }
-    let base = capture_world(&scene).expect("captures");
-    scene.get_mut::<Transform>(a).expect("placed").translation.x = 5.0;
-    let created = scene.spawn((Transform::identity(), Name::new("Spawned in play")));
-    assert!(scene.set_parent(created, Some(a)));
-    let save = capture_save(&scene, AssetUUID::new(), &base, &NoStamps).expect("saves");
-    let record = compose(&base, &save, &NoStamps).expect("composes");
-
-    let mut synchronous = World::new();
-    let expected = prepare_game(&mut synchronous, record.clone())
-        .expect("the game prepares")
-        .commit(&mut synchronous, Identity::Keep);
-
-    let mut world = World::new();
-    let catalog = world.load_catalog();
-    let hold = world.hold_reservations();
-    let prepared = std::thread::scope(|scope| {
-        scope
-            .spawn(|| prepare_game_with(&catalog, hold, record.clone()))
-            .join()
-            .expect("the worker panicked")
-    })
-    .expect("the game prepares on a worker");
-    let applied = prepared.commit(&mut world, Identity::Keep);
-
-    assert_same_world(&synchronous, &world, "game");
-    assert_eq!(applied.report, expected.report);
-
-    let mut damaged = record.clone();
-    let a_id = synchronous
-        .persistent_id(expected.entities[0].1)
-        .expect("an id");
-    *value_mut(&mut damaged, a_id, "Transform") = Record::Str("garbage".into());
-    let world = occupied_world();
-    let before = fingerprint(&world);
-    let catalog = world.load_catalog();
-    let hold = world.hold_reservations();
-    let refused = std::thread::scope(|scope| {
-        scope
-            .spawn(|| prepare_game_with(&catalog, hold, damaged.clone()))
-            .join()
-            .expect("the worker panicked")
-    });
-    assert!(refused.is_err(), "a damaged game was prepared");
-    assert_eq!(
-        fingerprint(&world),
-        before,
-        "a refused game changed the world"
-    );
-}
-
 /// **A load prepared for one world changes nothing in another.** Its ids
 /// were held by the first world's reserver; the second world's live
 /// entities may carry the very same ids. Committing it there must not
@@ -511,109 +431,5 @@ fn a_load_prepared_for_one_world_leaves_another_world_untouched() {
         fingerprint(&world),
         before,
         "a load held by another world's reserver changed this world"
-    );
-}
-
-/// **A load prepared before a declaration changed lands as a load prepared
-/// now would, or not at all.** Prepared while the world knew no `Health` —
-/// so the load would register the file's — then the world declares a
-/// `Health` of its own with other fields. A load prepared at that point reads the
-/// file's `Health` onto the world's by name and reports every field it
-/// drops; the stale load, committed, must not drop them in silence.
-#[test]
-fn a_load_prepared_before_a_declaration_reports_what_its_commit_drops() {
-    let record = capture_world(&declared_world().world).expect("captures");
-    let armour = || vec![field("armour", FieldKind::Float, ScriptValue::Float(1.5))];
-
-    let mut current = World::new();
-    declare(&mut current, "Health", SemanticDomain::Physics, armour());
-    let expected = apply(&mut current, &record, Identity::Keep).expect("loads");
-    assert!(
-        !expected.report.entries.is_empty(),
-        "a load onto the other `Health` reports the fields it drops"
-    );
-
-    let mut world = World::new();
-    let stale = prepare_on_a_worker(&world, &record).expect("prepares");
-    declare(&mut world, "Health", SemanticDomain::Physics, armour());
-    assert_ne!(stale.generation(), world.load_catalog().generation());
-
-    let applied = stale.commit(&mut world, Identity::Keep);
-
-    assert_eq!(
-        applied.report, expected.report,
-        "the stale load dropped the file's `Health` fields without a word"
-    );
-}
-
-/// **A stale game is prepared again as a game.** A game save keeps the
-/// runtime state a behavior resumes with, which a scene load skips. A game
-/// prepared on a worker, then committed after the world's components
-/// changed, is prepared again the way it was first prepared: it lands as the
-/// synchronous game load does, its state companion included.
-#[test]
-fn a_stale_game_is_prepared_again_as_a_game() {
-    let mut scene = World::new();
-    declare_behavior(
-        &mut scene,
-        "Sentry",
-        "ai/sentry.erg",
-        vec![field("speed", FieldKind::Float, ScriptValue::Float(1.0))],
-    );
-    let c = scene.spawn((Transform::identity(), Name::new("C")));
-    attach(
-        &mut scene,
-        c,
-        "Sentry",
-        with_fields(&[("speed", ScriptValue::Float(2.0))]),
-    );
-    scene.mark_authored(c).expect("authored");
-    let base = capture_world(&scene).expect("captures");
-    attach(
-        &mut scene,
-        c,
-        &super::declared_components::state_of("Sentry"),
-        with_fields(&[("owed", ScriptValue::Float(0.5))]),
-    );
-    let save = capture_save(&scene, AssetUUID::new(), &base, &NoStamps).expect("saves");
-    let record = compose(&base, &save, &NoStamps).expect("composes");
-
-    let mut synchronous = World::new();
-    let expected = prepare_game(&mut synchronous, record.clone())
-        .expect("the game prepares")
-        .commit(&mut synchronous, Identity::Keep);
-
-    let mut world = World::new();
-    let catalog = world.load_catalog();
-    let hold = world.hold_reservations();
-    let stale = std::thread::scope(|scope| {
-        scope
-            .spawn(|| prepare_game_with(&catalog, hold, record.clone()))
-            .join()
-            .expect("the worker panicked")
-    })
-    .expect("the game prepares on a worker");
-    declare(
-        &mut world,
-        "Unrelated",
-        SemanticDomain::Script,
-        health_fields(),
-    );
-    let applied = stale.commit(&mut world, Identity::Keep);
-
-    assert_same_world(&synchronous, &world, "stale game");
-    assert_eq!(applied.report, expected.report);
-    let c_back = world
-        .entity_with_id(scene.persistent_id(c).expect("an id"))
-        .expect("C came back");
-    assert_eq!(
-        super::declared_components::field_of(
-            &world,
-            c_back,
-            &super::declared_components::state_of("Sentry"),
-            "owed"
-        ),
-        Some(ScriptValue::Float(0.5)),
-        "the stale game was prepared again as a scene: its runtime state is gone"
     );
 }

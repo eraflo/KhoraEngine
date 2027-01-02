@@ -37,10 +37,12 @@ mod gpu_resources;
 mod lane_gpu;
 mod render;
 mod tile_grid;
+mod tile_lists;
 
 pub use gpu_resources::ForwardPlusGpuResources;
 use lane_gpu::PlusGpu;
 use tile_grid::TileGrid;
+pub use tile_lists::TileLists;
 
 const MIB: u64 = 1024 * 1024;
 

@@ -105,7 +105,7 @@ fn id(world: &World, entity: EntityId) -> PersistentId {
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
     let prepared = compose(base, save, &NoStamps)
-        .and_then(|record| prepare_game(&mut dst, record))
+        .and_then(|record| prepare_game(&mut dst, &record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst
@@ -561,7 +561,7 @@ fn a_game_load_is_atomic() {
         let resident_id = dst.mark_authored(resident).expect("authored");
         let before = components_of(&dst, resident);
 
-        match compose(&base, &bad, &NoStamps).and_then(|record| prepare_game(&mut dst, record)) {
+        match compose(&base, &bad, &NoStamps).and_then(|record| prepare_game(&mut dst, &record)) {
             Ok(prepared) => {
                 prepared.abandon(&mut dst);
                 panic!("{what}: the load was not refused");

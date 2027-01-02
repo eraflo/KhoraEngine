@@ -15,7 +15,7 @@
 //! Grouping a phase's agents into concurrent waves, and checking that the
 //! agents sharing a wave do not contend.
 
-use super::known::Known;
+use crate::held_agent::HeldAgent;
 use khora_core::agent::dependency::DependencyKind;
 use khora_core::agent::gorna::AgentId;
 use khora_core::agent::Contention;
@@ -34,16 +34,16 @@ pub(super) struct WaveMeta {
 ///
 /// The context is stamped with the same `Contention` the wave was built from, so what the
 /// scheduler checked and what the agent is held to cannot differ.
-pub(super) fn build_wave_metas(agents: &[&Known]) -> Vec<WaveMeta> {
+pub(super) fn build_wave_metas(agents: &[&HeldAgent]) -> Vec<WaveMeta> {
     agents
         .iter()
-        .map(|known| WaveMeta {
-            id: known.id,
-            hard_dep_targets: (known.timing.dependencies.iter())
+        .map(|held| WaveMeta {
+            id: held.id,
+            hard_dep_targets: (held.timing.dependencies.iter())
                 .filter(|d| matches!(d.kind, DependencyKind::Hard))
                 .map(|d| d.target)
                 .collect(),
-            contention: known.contention(),
+            contention: held.contention(),
         })
         .collect()
 }

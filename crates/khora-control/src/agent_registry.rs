@@ -14,22 +14,17 @@
 
 //! Agent registry for automatic registration and ordered iteration.
 
+use crate::held_agent::HeldAgent;
 use khora_core::agent::dependency::DependencyKind;
 use khora_core::agent::gorna::AgentId;
-use khora_core::agent::{Agent, ExecutionTiming};
-use khora_core::sync::LockExt;
+use khora_core::agent::Agent;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 /// Entry in the agent registry containing the agent and its priority.
 struct AgentEntry {
-    agent: Arc<Mutex<dyn Agent>>,
-    /// The agent's name, read once: it never changes.
-    id: AgentId,
-    /// Its timing, read once: the scheduler orders it by this one, so the order
-    /// it runs in is the order checked for cycles here.
-    timing: ExecutionTiming,
-    /// The agents it runs after: the Hard dependencies of `timing`.
+    held: Arc<HeldAgent>,
+    /// The agents it runs after: the Hard dependencies of its timing.
     after: Vec<AgentId>,
     priority: f32,
 }
@@ -37,7 +32,8 @@ struct AgentEntry {
 /// Registry that manages all registered agents with automatic priority ordering.
 ///
 /// Agents are automatically sorted by priority (highest first) and can be
-/// iterated in execution order.
+/// iterated in execution order. One held is never removed nor replaced, so its id names
+/// it for the registry's life.
 pub struct AgentRegistry {
     entries: Vec<AgentEntry>,
     /// Where each agent comes from (a module path, `crate::module`), for
@@ -84,11 +80,9 @@ impl AgentRegistry {
     /// and one whose Hard dependencies close a cycle with the agents held: the
     /// agents held stay.
     pub fn register(&mut self, agent: Arc<Mutex<dyn Agent>>, priority: f32) {
-        let (id, timing) = {
-            let agent = agent.lock_recovered();
-            (agent.id(), agent.execution_timing())
-        };
-        let after: Vec<AgentId> = (timing.dependencies.iter())
+        let held = Arc::new(HeldAgent::new(agent));
+        let id = held.id;
+        let after: Vec<AgentId> = (held.timing.dependencies.iter())
             .filter(|dependency| matches!(dependency.kind, DependencyKind::Hard))
             .map(|dependency| dependency.target)
             .collect();
@@ -96,7 +90,7 @@ impl AgentRegistry {
         // GORNA's budgets and the fixed agents' clocks are all keyed by it, so
         // a second agent under a taken id could never be scheduled as itself.
         // A poisoned agent (one that panicked) still holds its name.
-        let taken = self.entries.iter().any(|entry| entry.id == id);
+        let taken = self.entries.iter().any(|entry| entry.held.id == id);
         if taken {
             log::error!(
                 "AgentRegistry: refused a second agent registered as {:?}; the first stays",
@@ -121,9 +115,7 @@ impl AgentRegistry {
         );
 
         self.entries.push(AgentEntry {
-            agent,
-            id,
-            timing,
+            held,
             after,
             priority,
         });
@@ -154,58 +146,32 @@ impl AgentRegistry {
 
     /// Returns an iterator over all agents in priority order (highest first).
     pub fn iter(&self) -> impl Iterator<Item = &Arc<Mutex<dyn Agent>>> {
-        self.entries.iter().map(|e| &e.agent)
+        self.entries.iter().map(|entry| &entry.held.agent)
     }
 
-    /// Returns an iterator over the agents whose family is not in
-    /// `inactive`, in priority order (highest first).
-    pub(crate) fn iter_active<'a>(
+    /// Returns the agents whose family is not in `inactive`, in priority order (highest first).
+    pub fn active<'a>(
         &'a self,
         inactive: &'a BTreeSet<AgentId>,
-    ) -> impl Iterator<Item = &'a Arc<Mutex<dyn Agent>>> + 'a {
-        self.entries
-            .iter()
-            .filter(move |e| !inactive.contains(&e.id))
-            .map(|e| &e.agent)
-    }
-
-    /// Returns the agents whose family is not in `inactive`, each with the timing
-    /// read when it registered, in priority order (highest first).
-    pub(crate) fn iter_active_with_timing<'a>(
-        &'a self,
-        inactive: &'a BTreeSet<AgentId>,
-    ) -> impl Iterator<Item = (&'a Arc<Mutex<dyn Agent>>, &'a ExecutionTiming)> + 'a {
-        self.entries
-            .iter()
-            .filter(move |e| !inactive.contains(&e.id))
-            .map(|e| (&e.agent, &e.timing))
-    }
-
-    /// Returns the agents whose family is not in `inactive`, each with its id, in
-    /// priority order (highest first).
-    pub fn iter_active_with_ids<'a>(
-        &'a self,
-        inactive: &'a BTreeSet<AgentId>,
-    ) -> impl Iterator<Item = (AgentId, &'a Arc<Mutex<dyn Agent>>)> + 'a {
-        self.entries
-            .iter()
-            .filter(move |e| !inactive.contains(&e.id))
-            .map(|e| (e.id, &e.agent))
+    ) -> impl Iterator<Item = &'a Arc<HeldAgent>> + 'a {
+        (self.entries.iter())
+            .map(|entry| &entry.held)
+            .filter(move |held| !inactive.contains(&held.id))
     }
 
     /// Returns the [`AgentId`]s of every registered agent in priority order.
     ///
     /// Used by the scheduler to seed a fresh `AgentCompletionMap` per frame.
     pub fn all_ids(&self) -> Vec<AgentId> {
-        self.entries.iter().map(|entry| entry.id).collect()
+        self.entries.iter().map(|entry| entry.held.id).collect()
     }
 
     /// Returns the agent with the given ID, if registered.
     pub fn get_by_id(&self, id: AgentId) -> Option<Arc<Mutex<dyn Agent>>> {
         self.entries
             .iter()
-            .find(|entry| entry.id == id)
-            .map(|entry| entry.agent.clone())
+            .find(|entry| entry.held.id == id)
+            .map(|entry| entry.held.agent.clone())
     }
 
     /// Returns whether `goal` is among `from` or the agents they run after,
@@ -220,7 +186,7 @@ impl AgentRegistry {
             if !seen.insert(id) {
                 continue;
             }
-            if let Some(entry) = self.entries.iter().find(|entry| entry.id == id) {
+            if let Some(entry) = self.entries.iter().find(|entry| entry.held.id == id) {
                 stack.extend(entry.after.iter().copied());
             }
         }
@@ -397,8 +363,8 @@ mod tests {
         let inactive = BTreeSet::from([AgentId::new("chorus")]);
 
         let listed: Vec<(AgentId, Arc<Mutex<dyn Agent>>)> = registry
-            .iter_active_with_ids(&inactive)
-            .map(|(id, agent)| (id, Arc::clone(agent)))
+            .active(&inactive)
+            .map(|held| (held.id, Arc::clone(&held.agent)))
             .collect();
 
         assert_eq!(listed.len(), 1, "only `narrator` is on");

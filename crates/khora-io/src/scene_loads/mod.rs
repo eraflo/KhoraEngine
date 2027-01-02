@@ -22,8 +22,8 @@
 
 mod preparing;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeSet;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::AssetUUID;
@@ -34,17 +34,18 @@ use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_data::ecs::World;
 use khora_data::scene::loading::{
-    LoadKind, LoadTicket, PreparedLoad, SceneLoadRequest, SceneLoading,
+    LoadKind, LoadTicket, PreparedLoad, ReadZones, SceneLoadRequest, SceneLoading,
 };
 use khora_data::scene::record::{LoadReport, ReportEntry};
 use khora_data::scene::{
-    FollowRequest, GameToOpen, GameToSave, GameZones, LoadCatalog, LoadFailure, Prepared,
-    SleepSweep, StampRevisions, StampSource, ZoneSheetRequest,
+    FollowRequest, GameToOpen, GameToSave, LoadCatalog, LoadFailure, Prepared, SleepSweep,
+    StampRevisions, StampSource, ZoneSheetRequest,
 };
 
 use crate::levels::LevelSource;
 use crate::serialization::{SerializationService, SerializationServiceError};
 use crate::systems::scene_intake::land_in_turn;
+use crate::tickets::TicketBoard;
 use crate::zones::{ZoneHub, ZoneRefused};
 
 /// What a scene load filed off the frame came to: what it adapted, or why
@@ -62,36 +63,24 @@ struct Target {
     generation: Arc<AtomicU64>,
 }
 
-/// The tickets filed and not landed, the loads prepared and waiting for the
-/// loads filed before them, and the outcomes landed and not taken.
+/// A load filed and not landed.
 #[derive(Default)]
-struct Tickets {
-    /// In the order filed: a load lands only once every load filed before
-    /// it has.
-    pending: BTreeSet<LoadTicket>,
-    waiting: BTreeMap<LoadTicket, PreparedLoad>,
-    /// Withdrawn while in flight: prepared, they land nothing.
-    cancelled: HashSet<LoadTicket>,
-    landed: HashMap<LoadTicket, LoadOutcome>,
-    /// The revisions' generation each load in flight read its stamps at.
-    read_at: HashMap<LoadTicket, u64>,
-    /// Why each load in flight that cannot land could not be prepared.
-    refused: HashMap<LoadTicket, SerializationServiceError>,
-    /// Those in flight again whose outcome was taken when they first landed: they give no other.
-    taken: HashSet<LoadTicket>,
+struct InFlight {
+    /// Prepared, and waiting for the loads filed before it.
+    prepared: Option<PreparedLoad>,
+    /// Whether its outcome was taken when it first landed, the world gone back since: it gives
+    /// no other.
+    is_told: bool,
 }
 
 /// The scene loads in flight: the requests filed, what they are prepared
 /// against, and the outcomes landed, by ticket.
 ///
-/// Its locks are leaves: held only to file, look up or take, never across a
-/// call out.
+/// A load lands only once every load filed before it has. Its locks are leaves.
 pub struct SceneLoadHub {
     requests: Channel<SceneLoadRequest>,
-    next: AtomicU64,
     target: Mutex<Option<Arc<Target>>>,
-    // Whole after every write: read through the poison.
-    tickets: Mutex<Tickets>,
+    tickets: TicketBoard<LoadTicket, InFlight, LoadOutcome>,
     /// The stamps the world's imprints were laid from.
     revisions: Arc<StampRevisions>,
     /// The zones the game opened.
@@ -109,9 +98,8 @@ impl SceneLoadHub {
     pub fn new(revisions: Arc<StampRevisions>) -> Self {
         Self {
             requests: Channel::bounded(LOAD_BACKLOG, WhenFull::Reject),
-            next: AtomicU64::new(1),
             target: Mutex::new(None),
-            tickets: Mutex::new(Tickets::default()),
+            tickets: TicketBoard::new(LoadTicket),
             revisions,
             zones: Arc::default(),
             sheets: Channel::bounded(LOAD_BACKLOG, WhenFull::Reject),
@@ -144,7 +132,7 @@ impl SceneLoadHub {
     ) -> Result<LoadTicket, ZoneRefused> {
         self.zones.check(zone, level)?;
         self.zones.meet(world);
-        let ticket = self.new_ticket();
+        let ticket = self.tickets.ticket();
         self.zones.begin(world, zone, level, ticket);
         let kind = LoadKind::Zone {
             zone,
@@ -172,9 +160,7 @@ impl SceneLoadHub {
         let Some(sheet) = self.zones.close(world, zone, &self.revisions, stamps) else {
             return false;
         };
-        let dropped = self.sheets.dropped();
-        self.sheets.send(sheet.clone());
-        if self.sheets.dropped() != dropped {
+        if !self.sheets.send(sheet.clone()) {
             // Given back past the channel's bound: a zone left is always written.
             self.sheets.restore(vec![sheet]);
         }
@@ -195,9 +181,9 @@ impl SceneLoadHub {
         stamps: &dyn StampSource,
     ) -> LoadOutcome {
         let (catalog, hold) = (world.load_catalog(), world.hold_freed());
-        let (prepared, left_out, zones) = self.prepare_game(game, &catalog, hold, stamps)?;
-        let mut report = self.replace(world, prepared, Some(zones));
-        report.entries.extend(left_out);
+        let read = self.prepare_game(game, &catalog, hold, stamps)?;
+        let mut report = self.replace(world, read.prepared, read.zones);
+        report.entries.extend(read.left_out);
         Ok(report)
     }
 
@@ -241,12 +227,12 @@ impl SceneLoadHub {
         &self,
         world: &mut World,
         prepared: Prepared,
-        game: Option<GameZones>,
+        zones: ReadZones,
     ) -> LoadReport {
         self.zones.forget_all(world);
         let report = SerializationService::replace_with(prepared, world);
-        if let Some(game) = game {
-            self.zones.go_on_with(game);
+        if let ReadZones::Game(game) = zones {
+            self.zones.go_on_with(*game);
         }
         report
     }
@@ -274,7 +260,7 @@ impl SceneLoadHub {
 
     /// Gives `world` back the ids of the zones left that no one names, once they are many.
     pub(crate) fn tidy_zones(&self, world: &mut World) {
-        let is_loading = !self.tickets.lock_recovered().pending.is_empty();
+        let is_loading = !self.tickets.lock().in_flight.is_empty();
         self.zones.tidy(world, is_loading, &self.sweeps);
     }
 
@@ -289,13 +275,9 @@ impl SceneLoadHub {
         kind: LoadKind,
         stamps: Arc<dyn StampSource + Send + Sync>,
     ) -> LoadTicket {
-        let ticket = self.new_ticket();
+        let ticket = self.tickets.ticket();
         self.file_as(ticket, world, kind, stamps);
         ticket
-    }
-
-    fn new_ticket(&self) -> LoadTicket {
-        LoadTicket(self.next.fetch_add(1, Ordering::Relaxed))
     }
 
     /// Files `kind` under `ticket`, as [`file`](Self::file) does.
@@ -307,80 +289,68 @@ impl SceneLoadHub {
         stamps: Arc<dyn StampSource + Send + Sync>,
     ) {
         self.publish(world);
-        self.tickets.lock_recovered().pending.insert(ticket);
-        let dropped = self.requests.dropped();
-        self.requests.send(SceneLoadRequest {
+        let request = SceneLoadRequest {
             ticket,
             kind,
             stamps,
             hold: Some(world.hold_freed()),
-        });
-        // Refused by a full backlog: the request, and its hold, are gone.
-        if self.requests.dropped() != dropped {
+        };
+        let flight = InFlight::default();
+        self.tickets.lock().in_flight.insert(ticket, flight);
+        self.tickets.send(ticket, &self.requests, request, || {
             let message = format!("{LOAD_BACKLOG} scene loads are already waiting");
             log::warn!("scene load {}: refused, {message}", ticket.0);
-            self.land(
-                ticket,
-                Err(SerializationServiceError::LoadFailed(LoadFailure::new(
-                    message,
-                ))),
-            );
+            let failure = LoadFailure::new(message);
+            Err(SerializationServiceError::LoadFailed(failure))
+        });
+        if !self.is_pending(ticket) {
+            self.zones.end(ticket);
         }
     }
 
     /// Files `outcome`, of a load done at the call, and returns the ticket it is taken by.
     pub fn file_done(&self, outcome: LoadOutcome) -> LoadTicket {
-        let ticket = self.new_ticket();
-        self.tickets.lock_recovered().landed.insert(ticket, outcome);
+        let ticket = self.tickets.ticket();
+        self.tickets.lock().landed.insert(ticket, outcome);
         ticket
     }
 
     /// Takes the outcome of the load filed as `ticket`, once it landed:
     /// `None` while it is in flight, and once taken.
     pub fn take_outcome(&self, ticket: LoadTicket) -> Option<LoadOutcome> {
-        self.tickets.lock_recovered().landed.remove(&ticket)
+        self.tickets.take_outcome(ticket)
     }
 
     /// Returns whether the load filed as `ticket` is still in flight.
     pub fn is_pending(&self, ticket: LoadTicket) -> bool {
-        self.tickets.lock_recovered().pending.contains(&ticket)
+        self.tickets.is_pending(ticket)
     }
 
     /// Withdraws the load filed as `ticket`, while in flight: it lands nothing, files no outcome.
     pub fn cancel(&self, ticket: LoadTicket) {
-        let withdrawn = {
-            let mut tickets = self.tickets.lock_recovered();
-            if !tickets.pending.remove(&ticket) {
-                return;
-            }
-            tickets.read_at.remove(&ticket);
-            tickets.refused.remove(&ticket);
-            tickets.taken.remove(&ticket);
-            let waiting = tickets.waiting.remove(&ticket);
-            if waiting.is_none() {
-                tickets.cancelled.insert(ticket);
-            }
-            waiting
-        };
-        self.zones.end(ticket);
+        let withdrawn = self.tickets.lock().in_flight.remove(&ticket);
+        if withdrawn.is_some() {
+            self.zones.end(ticket);
+        }
         // Dropped past the lock: its hold gives its ids back.
         drop(withdrawn);
     }
 
     /// Returns the loads in flight.
     pub(crate) fn in_flight(&self) -> BTreeSet<LoadTicket> {
-        self.tickets.lock_recovered().pending.clone()
+        self.tickets.lock().in_flight.keys().copied().collect()
     }
 
     /// Returns the ticket the next load filed takes.
     pub(crate) fn next_ticket(&self) -> LoadTicket {
-        LoadTicket(self.next.load(Ordering::Relaxed))
+        self.tickets.upcoming()
     }
 
     /// Returns whether a load filed before the one of ticket `until` is still in flight.
     pub(crate) fn is_waiting_before(&self, until: LoadTicket) -> bool {
-        let tickets = self.tickets.lock_recovered();
-        tickets.pending.first().is_some_and(|first| *first < until)
+        let tickets = self.tickets.lock();
+        let first = tickets.in_flight.first_key_value();
+        first.is_some_and(|(first, _)| *first < until)
     }
 
     /// Files `request`, which landed, once more under its ticket: the world went back to
@@ -388,16 +358,15 @@ impl SceneLoadHub {
     ///
     /// Past the backlog's bound, as any request filed again.
     pub(crate) fn file_again(&self, request: SceneLoadRequest) {
-        let undone;
-        {
-            let mut tickets = self.tickets.lock_recovered();
-            tickets.pending.insert(request.ticket);
-            // The outcome of a landing undone is nobody's.
-            undone = tickets.landed.remove(&request.ticket);
-            if undone.is_none() {
-                tickets.taken.insert(request.ticket);
-            }
-        }
+        let mut tickets = self.tickets.lock();
+        // The outcome of a landing undone is nobody's.
+        let undone = tickets.landed.remove(&request.ticket);
+        let flight = InFlight {
+            prepared: None,
+            is_told: undone.is_none(),
+        };
+        tickets.in_flight.insert(request.ticket, flight);
+        drop(tickets);
         drop(undone);
         self.requests.restore(vec![request]);
     }
@@ -411,38 +380,26 @@ impl SceneLoadHub {
         prepared: Vec<PreparedLoad>,
         until: Option<LoadTicket>,
     ) -> Vec<PreparedLoad> {
-        let mut withdrawn = Vec::new();
+        let withdrawn = self.wait(prepared);
         let mut turn = Vec::new();
-        {
-            let mut tickets = self.tickets.lock_recovered();
-            for load in prepared {
-                if tickets.cancelled.remove(&load.ticket) {
-                    withdrawn.push(load);
-                } else {
-                    tickets.waiting.insert(load.ticket, load);
-                }
-            }
-            let Tickets {
-                pending, waiting, ..
-            } = &mut *tickets;
-            let due = |ticket: &&LoadTicket| until.is_none_or(|until| **ticket < until);
-            for ticket in pending.iter().take_while(due) {
-                match waiting.remove(ticket) {
-                    Some(load) => turn.push(load),
-                    None => break,
-                }
-            }
-        }
+        let mut tickets = self.tickets.lock();
+        let in_flight = tickets.in_flight.iter_mut();
+        let due = in_flight.take_while(|(ticket, _)| until.is_none_or(|until| **ticket < until));
+        turn.extend(due.map_while(|(_, flight)| flight.prepared.take()));
+        drop(tickets);
         drop(withdrawn);
         turn
     }
 
-    /// Puts back the loads of a turn not landed, after one filed again stopped it.
-    pub(crate) fn wait_again(&self, loads: impl IntoIterator<Item = PreparedLoad>) {
-        let mut tickets = self.tickets.lock_recovered();
-        for load in loads {
-            tickets.waiting.insert(load.ticket, load);
-        }
+    /// Has each of `loads` wait for its turn, and returns what waits no more: those withdrawn,
+    /// and those of a ticket read twice.
+    pub(crate) fn wait(&self, loads: impl IntoIterator<Item = PreparedLoad>) -> Vec<PreparedLoad> {
+        let mut tickets = self.tickets.lock();
+        let replaced = |load: PreparedLoad| match tickets.in_flight.get_mut(&load.ticket) {
+            Some(flight) => flight.prepared.replace(load),
+            None => Some(load),
+        };
+        loads.into_iter().filter_map(replaced).collect()
     }
 
     /// Publishes `world` as the world loads are prepared against.
@@ -469,26 +426,14 @@ impl SceneLoadHub {
     /// Landed once already, it gives this one only if nobody took the first.
     pub(crate) fn land(&self, ticket: LoadTicket, outcome: LoadOutcome) {
         self.zones.end(ticket);
-        let mut tickets = self.tickets.lock_recovered();
-        tickets.pending.remove(&ticket);
-        tickets.read_at.remove(&ticket);
-        tickets.refused.remove(&ticket);
-        if !tickets.taken.remove(&ticket) {
+        if let Err(error) = &outcome {
+            log::warn!("scene load {}: {error}", ticket.0);
+        }
+        let mut tickets = self.tickets.lock();
+        let flight = tickets.in_flight.remove(&ticket);
+        if flight.is_some_and(|flight| !flight.is_told) {
             tickets.landed.insert(ticket, outcome);
         }
-    }
-
-    /// Takes why the load `ticket` could not be prepared, when this hub prepared it.
-    pub(crate) fn take_refusal(&self, ticket: LoadTicket) -> Option<SerializationServiceError> {
-        self.tickets.lock_recovered().refused.remove(&ticket)
-    }
-
-    /// Returns whether the load `ticket` read a stamp's revision that gave way since.
-    ///
-    /// Landed, its imprints would stand on another revision than the world's.
-    pub(crate) fn is_outdated(&self, ticket: LoadTicket) -> bool {
-        let read_at = self.tickets.lock_recovered().read_at.get(&ticket).copied();
-        read_at.is_some_and(|read_at| read_at != self.revisions.generation())
     }
 
     /// Returns the stamps the world's imprints were laid from.

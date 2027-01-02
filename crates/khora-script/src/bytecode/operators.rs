@@ -119,7 +119,7 @@ impl Compiler {
         if matches!(lhs_shape, Shape::Engine(_)) || matches!(rhs_shape, Shape::Engine(_)) {
             let name = crate::native::operators::binary_operator(
                 operand_name(lhs_shape),
-                operator_symbol(op),
+                op.symbol(),
                 operand_name(rhs_shape),
             );
             return self.call_operator(&name, &[lhs, rhs], lhs);
@@ -262,25 +262,5 @@ fn operand_name(shape: Shape) -> &'static str {
         Shape::Int | Shape::Float => "float",
         Shape::Str => "string",
         Shape::Object | Shape::Other => "?",
-    }
-}
-
-/// Returns an arithmetic operator as a script writes it.
-fn operator_symbol(op: BinaryOp) -> &'static str {
-    match op {
-        BinaryOp::Add => "+",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Div => "/",
-        BinaryOp::Rem => "%",
-        BinaryOp::Eq => "==",
-        BinaryOp::NotEq => "!=",
-        BinaryOp::Less => "<",
-        BinaryOp::LessEq => "<=",
-        BinaryOp::Greater => ">",
-        BinaryOp::GreaterEq => ">=",
-        BinaryOp::And => "&&",
-        BinaryOp::Or => "||",
-        BinaryOp::Coalesce => "??",
     }
 }

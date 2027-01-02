@@ -14,9 +14,9 @@
 
 //! The wireframe family's lane: every scene mesh's triangle edges, drawn over the scene.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
-use crate::render::util::DynamicUniformRingBuffer;
 use khora_core::agent::gorna::StrategyId;
 use khora_core::gpu::GpuSetup;
 use khora_core::lane::cost::{Cost, PerDevice};
@@ -25,14 +25,17 @@ use khora_core::lane::level::{Impact, Level};
 use khora_core::lane::LaneError;
 use khora_core::lane::{Lane, LaneReport};
 use khora_core::renderer::api::command::{
-    BindGroupId, BindGroupLayoutEntry, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp,
+    BindGroupId, BindGroupLayoutEntry, LoadOp, RenderPassDescriptor,
 };
-use khora_core::renderer::api::gpu_scene::{GpuMesh, ModelUniforms};
-use khora_core::renderer::api::pipeline::{PipelineSpec, RenderPipelineId};
+use khora_core::renderer::api::gpu_scene::{GpuMesh, Mesh, ModelUniforms};
+use khora_core::renderer::api::pipeline::{
+    LayoutKey, LayoutSpec, PipelineSpec, PrimitiveStateDescriptor, RenderPipelineId,
+};
 use khora_core::renderer::api::resource::{
     BufferId, BufferUsage, CameraUniformData, IndexFormat, TextureViewId,
 };
+use khora_core::renderer::api::shader::ShaderVariantKey;
+use khora_core::renderer::api::util::ShaderStageFlags;
 use khora_core::renderer::error::RenderError;
 use khora_core::renderer::traits::{CommandEncoder, PipelineSystem, RenderPassError};
 use khora_core::renderer::GraphicsDevice;
@@ -41,9 +44,16 @@ use khora_data::AssetStore;
 use khora_macros::LaneInputs;
 
 use super::WireframeOutputs;
-use crate::render::util::Block;
+use crate::render::recording::{scene_color, scene_depth};
+use crate::render::util::dynamic_uniform_ring_buffer::{
+    DEFAULT_MAX_ELEMENTS, MIN_UNIFORM_ALIGNMENT,
+};
+use crate::render::util::target_state::{
+    occluded_depth_state, scene_color_targets, scene_multisample,
+};
+use crate::render::util::{single_uniform_layout, Block, DynamicUniformRingBuffer, TargetPipeline};
 
-const WIREFRAME_CAMERA_LAYOUT_LABEL: &str = "wireframe_camera_layout";
+/// The cache label of the wireframe's material layout.
 const WIREFRAME_MATERIAL_LAYOUT_LABEL: &str = "wireframe_material_layout";
 
 /// What recording and uploading one mesh's draw costs on the host.
@@ -57,8 +67,8 @@ const BLOCK_BYTES: u64 = (std::mem::size_of::<CameraUniformData>()
     + std::mem::size_of::<WireframeMaterialUniforms>()) as u64
     + DynamicUniformRingBuffer::first_bytes(
         std::mem::size_of::<ModelUniforms>() as u32,
-        crate::render::util::dynamic_uniform_ring_buffer::DEFAULT_MAX_ELEMENTS,
-        crate::render::util::dynamic_uniform_ring_buffer::MIN_UNIFORM_ALIGNMENT,
+        DEFAULT_MAX_ELEMENTS,
+        MIN_UNIFORM_ALIGNMENT,
     );
 
 /// The line colour and width, laid out as `WireframeMaterialUniforms` in `wireframe.wgsl`.
@@ -158,18 +168,10 @@ impl Lane for WireframeLane {
         };
         self.levels[0].memory.gpu = built.bytes();
         let wanted = key.filter(|key| key.depth.is_some());
-        if built.pipeline.map(|(built_for, _)| built_for) != wanted {
-            built.pipeline = match wanted {
-                Some(key) => Some((
-                    key,
-                    pipelines
-                        .pipeline(device, &wireframe_pipeline_spec(key))
-                        .map_err(|error| LaneError::InitializationFailed(Box::new(error)))?,
-                )),
-                None => None,
-            };
-        }
-        Ok(())
+        built
+            .pipeline
+            .retarget(device, pipelines, wanted, wireframe_pipeline_spec)
+            .map_err(|error| LaneError::InitializationFailed(Box::new(error)))
     }
 
     /// Draws the edges of every mesh already on the GPU, or leaves the pass
@@ -193,7 +195,7 @@ impl Lane for WireframeLane {
         let Some(view) = inputs.render_world.views.first() else {
             return Ok(done);
         };
-        let (Some(depth), Some((_, pipeline))) = (inputs.target.depth, built.pipeline) else {
+        let (Some(depth), Some(pipeline)) = (inputs.target.depth, built.pipeline.get()) else {
             return Ok(done);
         };
 
@@ -254,9 +256,8 @@ struct WireframeGpu {
     material: Block,
     /// Per-mesh model transforms: one buffer, a dynamic offset per draw.
     model_ring: DynamicUniformRingBuffer,
-    /// The pipeline and the target it was built for; `None` for a target
-    /// without depth, which the wireframe cannot test against.
-    pipeline: Option<(TargetKey, RenderPipelineId)>,
+    /// None for a target without depth, which the wireframe cannot test against.
+    pipeline: TargetPipeline,
 }
 
 impl WireframeGpu {
@@ -343,27 +344,15 @@ fn build_wireframe_gpu(
     device: &dyn GraphicsDevice,
     pipelines: &dyn PipelineSystem,
 ) -> Result<WireframeGpu, RenderError> {
-    use crate::render::util::dynamic_uniform_ring_buffer::{
-        DEFAULT_MAX_ELEMENTS, MIN_UNIFORM_ALIGNMENT,
-    };
-    use khora_core::renderer::api::pipeline::LayoutKey;
-    use khora_core::renderer::api::shader::ShaderVariantKey;
-    use khora_core::renderer::api::util::ShaderStageFlags;
-
-    // The model group reuses the shared dynamic Model layout, so the ring
-    // matches the pipeline byte for byte. Layouts belong to the
-    // PipelineSystem, which caches them.
-    let camera_layout = pipelines.inline_layout(
-        device,
-        WIREFRAME_CAMERA_LAYOUT_LABEL,
-        &uniform_layout_entries(ShaderStageFlags::VERTEX | ShaderStageFlags::FRAGMENT),
-    )?;
+    // Layouts belong to the PipelineSystem, which caches them.
+    let variant = ShaderVariantKey::empty();
+    let camera_layout = pipelines.layout(device, LayoutKey::Camera, &variant)?;
     let material_layout = pipelines.inline_layout(
         device,
         WIREFRAME_MATERIAL_LAYOUT_LABEL,
-        &uniform_layout_entries(ShaderStageFlags::FRAGMENT),
+        &material_layout_entries(),
     )?;
-    let model_layout = pipelines.layout(device, LayoutKey::Model, &ShaderVariantKey::empty())?;
+    let model_layout = pipelines.layout(device, LayoutKey::Model, &variant)?;
 
     let camera = Block::camera(device, camera_layout, "wireframe_camera")
         .map_err(RenderError::ResourceError)?;
@@ -400,76 +389,38 @@ fn build_wireframe_gpu(
         camera,
         material,
         model_ring,
-        pipeline: None,
+        pipeline: TargetPipeline::default(),
     })
 }
 
-/// Returns a layout of one uniform buffer at binding 0, seen by `visibility`.
-fn uniform_layout_entries(
-    visibility: khora_core::renderer::api::util::ShaderStageFlags,
-) -> Vec<BindGroupLayoutEntry> {
-    crate::render::util::single_uniform_layout(visibility, false)
+/// Returns the group-2 (material) layout: one uniform buffer, fragment stage only.
+fn material_layout_entries() -> Vec<BindGroupLayoutEntry> {
+    single_uniform_layout(ShaderStageFlags::FRAGMENT, false)
 }
 
 /// Returns the wireframe's pipeline for a target of `key`'s formats.
 ///
-/// The mesh position alone, alpha-blended, depth-tested (`LessEqual`) against the
-/// scene, never writing depth.
+/// The mesh position alone, alpha-blended and occluded by the scene.
 fn wireframe_pipeline_spec(key: TargetKey) -> PipelineSpec {
-    use khora_core::renderer::api::gpu_scene::Mesh;
-    use khora_core::renderer::api::pipeline::enums::CompareFunction;
-    use khora_core::renderer::api::pipeline::state::{
-        BlendStateDescriptor, ColorWrites, DepthBiasState, StencilFaceState,
-    };
-    use khora_core::renderer::api::pipeline::{
-        ColorTargetStateDescriptor, DepthStencilStateDescriptor, LayoutKey, LayoutSpec,
-        MultisampleStateDescriptor, PrimitiveStateDescriptor,
-    };
-    use khora_core::renderer::api::shader::ShaderVariantKey;
-    use khora_core::renderer::api::util::ShaderStageFlags;
-    use std::borrow::Cow;
-
     PipelineSpec {
         label: "Wireframe Pipeline",
         shader: "khora::pipelines::wireframe",
         variant: ShaderVariantKey::empty(),
         bind_group_layouts: vec![
-            LayoutSpec::Inline {
-                label: WIREFRAME_CAMERA_LAYOUT_LABEL,
-                entries: Cow::Owned(uniform_layout_entries(
-                    ShaderStageFlags::VERTEX | ShaderStageFlags::FRAGMENT,
-                )),
-            },
+            LayoutSpec::Named(LayoutKey::Camera),
             LayoutSpec::Named(LayoutKey::Model),
             LayoutSpec::Inline {
                 label: WIREFRAME_MATERIAL_LAYOUT_LABEL,
-                entries: Cow::Owned(uniform_layout_entries(ShaderStageFlags::FRAGMENT)),
+                entries: Cow::Owned(material_layout_entries()),
             },
         ],
         vertex_buffers: vec![Mesh::position_layout()],
         vs_entry: "vs_main",
         fs_entry: Some("fs_main"),
         primitive: PrimitiveStateDescriptor::default(),
-        depth_stencil: key.depth.map(|format| DepthStencilStateDescriptor {
-            format,
-            depth_write_enabled: false,
-            depth_compare: CompareFunction::LessEqual,
-            stencil_front: StencilFaceState::default(),
-            stencil_back: StencilFaceState::default(),
-            stencil_read_mask: 0,
-            stencil_write_mask: 0,
-            bias: DepthBiasState::default(),
-        }),
-        color_targets: vec![ColorTargetStateDescriptor {
-            format: key.color,
-            blend: Some(BlendStateDescriptor::alpha_blending()),
-            write_mask: ColorWrites::ALL,
-        }],
-        multisample: MultisampleStateDescriptor {
-            count: crate::render::util::sample_count(key.samples),
-            mask: !0,
-            alpha_to_coverage_enabled: false,
-        },
+        depth_stencil: occluded_depth_state(key),
+        color_targets: scene_color_targets(key, true),
+        multisample: scene_multisample(key),
     }
 }
 
@@ -486,28 +437,10 @@ fn draw_wireframe(
     built: &WireframeGpu,
     draws: &[Draw],
 ) -> Result<(), RenderPassError> {
-    let color_attachment = RenderPassColorAttachment {
-        view: &color,
-        resolve_target: None,
-        ops: Operations {
-            load: LoadOp::Load,
-            store: StoreOp::Store,
-        },
-        base_array_layer: 0,
-        base_mip_level: 0,
-    };
     let pass_desc = RenderPassDescriptor {
         label: Some("Wireframe Overlay Pass"),
-        color_attachments: &[color_attachment],
-        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-            view: &depth,
-            depth_ops: Some(Operations {
-                load: LoadOp::Load,
-                store: StoreOp::Store,
-            }),
-            stencil_ops: None,
-            base_array_layer: 0,
-        }),
+        color_attachments: &[scene_color(&color, LoadOp::Load)],
+        depth_stencil_attachment: Some(scene_depth(&depth, LoadOp::Load)),
     };
     let mut pass = encoder.begin_render_pass(&pass_desc)?;
     pass.set_pipeline(&pipeline);

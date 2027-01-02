@@ -17,7 +17,8 @@
 //! own reasons rather than the last live round's.
 
 use super::*;
-use khora_core::agent::gorna::protocol::{BindingConstraint, DecidedBy, Rejected, Trigger};
+use khora_core::agent::gorna::protocol::{BindingConstraint, DecidedBy, Rejected, Trigger, Why};
+use khora_core::agent::gorna::{Correction, Planning};
 use khora_core::lane::cost::Device;
 
 use StrategyId::{Balanced, HighPerformance, LowPower};
@@ -80,7 +81,7 @@ fn the_arbitrator_keeps_the_rows_it_planned() {
     assert_eq!(runs_ash, HighPerformance, "{allocation:?}");
     assert_eq!(runs_elm, LowPower, "{allocation:?}");
 
-    let mut planned = arbitrator.planned().to_vec();
+    let mut planned = decided(&arbitrator).planned.to_vec();
     planned.sort_by_key(|(agent, _)| *agent);
     assert_eq!(
         planned,
@@ -106,57 +107,59 @@ pub(super) fn a_recorded_epoch() -> EpochRecord {
         ..Envelope::default()
     };
     EpochRecord {
-        allocation: Allocation {
-            epoch: Epoch(99),
-            trigger: Trigger::Overruns,
-            envelopes: vec![(ASH, lent(7_000)), (ELM, lent(2_500))],
-            pins: Vec::new(),
-            allowed: Vec::new(),
-            price: Some(0.125),
-            lever: true,
-            late: Vec::new(),
+        decision: EpochDecision {
+            allocation: Allocation {
+                epoch: Epoch(99),
+                trigger: Trigger::Overruns,
+                envelopes: vec![(ASH, lent(7_000)), (ELM, lent(2_500))],
+                pins: Vec::new(),
+                allowed: Vec::new(),
+                price: Some(0.125),
+                lever: true,
+                late: Vec::new(),
+            },
+            target: us(33_333),
+            why: Why {
+                by: DecidedBy::Exact,
+                trigger: Trigger::Overruns,
+                binding: Some(BindingConstraint::Time(Device::Gpu)),
+                rejected: vec![Rejected {
+                    agent: ELM,
+                    row: Balanced,
+                    over: BindingConstraint::Time(Device::Gpu),
+                }],
+            },
+            corrections: vec![(
+                ASH,
+                Balanced,
+                Correction {
+                    factor: 1.5,
+                    spread: 0.25,
+                    runs: 24,
+                },
+            )],
+            planning: Planning {
+                horizon: Duration::from_secs(2),
+                transient: ms(100),
+                margin: ms(2),
+                growth: vec![(ASH, 1.5)],
+                switch: vec![(ASH, Balanced, ms(4))],
+                caution: 0.5,
+            },
+            planned: vec![(ASH, Balanced), (ELM, LowPower)],
         },
-        target: us(33_333),
         offers: Vec::new(),
         reports: Vec::new(),
         waves: Vec::new(),
         policies: Vec::new(),
         hints: Vec::new(),
         reasons: vec!["the frame ran over its target".to_owned()],
-        why: Why {
-            by: DecidedBy::Exact,
-            trigger: Trigger::Overruns,
-            binding: Some(BindingConstraint::Time(Device::Gpu)),
-            rejected: vec![Rejected {
-                agent: ELM,
-                row: Balanced,
-                over: BindingConstraint::Time(Device::Gpu),
-            }],
-        },
         importance: Vec::new(),
-        corrections: vec![(
-            ASH,
-            Balanced,
-            Correction {
-                factor: 1.5,
-                spread: 0.25,
-                runs: 24,
-            },
-        )],
         memory: PerDevice::default(),
         background: Vec::new(),
         at: Duration::from_secs(3),
         frames: khora_core::agent::gorna::FrameSummary::default(),
         in_force: Vec::new(),
-        planning: Planning {
-            horizon: Duration::from_secs(2),
-            transient: ms(100),
-            margin: ms(2),
-            growth: vec![(ASH, 1.5)],
-            switch: vec![(ASH, Balanced, ms(4))],
-            caution: 0.5,
-        },
-        planned: vec![(ASH, Balanced), (ELM, LowPower)],
     }
 }
 
@@ -172,21 +175,20 @@ fn a_reissued_record_puts_its_reasons_in_force() {
     let mut arbitrator = arbitrator();
     a_live_round(&mut arbitrator);
     let record = a_recorded_epoch();
-    assert_ne!(arbitrator.why(), &record.why, "the live round's own why");
     assert_ne!(
-        arbitrator.target(),
-        record.target,
+        &decided(&arbitrator).why,
+        &record.decision.why,
+        "the live round's own why"
+    );
+    assert_ne!(
+        decided(&arbitrator).target,
+        record.decision.target,
         "the live round's target"
     );
 
     arbitrator.reissue(&record);
 
-    assert_eq!(arbitrator.in_force(), Some(&record.allocation));
-    assert_eq!(arbitrator.why(), &record.why);
-    assert_eq!(arbitrator.planning(), &record.planning);
-    assert_eq!(arbitrator.corrections(), record.corrections.as_slice());
-    assert_eq!(arbitrator.planned(), record.planned.as_slice());
-    assert_eq!(arbitrator.target(), record.target);
+    assert_eq!(arbitrator.decision(), Some(&record.decision));
 }
 
 /// A round of `ash`, `elm` and `oak`, off the frame, where 512 MiB of video
@@ -220,20 +222,7 @@ fn a_reissued_record_leaves_nothing_of_the_round_before_it() {
 
     arbitrator.reissue(&record);
 
-    assert_eq!(
-        arbitrator.view(true),
-        Some(DecisionView {
-            epoch: record.allocation.epoch,
-            trigger: record.allocation.trigger,
-            target: record.target,
-            why: record.why,
-            envelopes: record.allocation.envelopes,
-            planned: record.planned,
-            corrections: record.corrections,
-            planning: record.planning,
-            replayed: true,
-        })
-    );
+    assert_eq!(arbitrator.decision(), Some(&record.decision));
     assert_eq!(arbitrator.least_path(), None);
     assert_eq!(arbitrator.planned_path(), None);
 }
@@ -297,13 +286,7 @@ fn a_round_shares_the_whole_video_memory_until_what_is_left_is_known() {
 fn before_any_round_nothing_is_decided_and_nothing_was_read() {
     let arbitrator = arbitrator();
 
-    assert_eq!(arbitrator.view(false), None);
-    assert_eq!(arbitrator.in_force(), None);
-    assert_eq!(arbitrator.target(), Duration::ZERO);
-    assert_eq!(arbitrator.why(), &Why::default());
-    assert_eq!(arbitrator.planning(), &Planning::default());
-    assert_eq!(arbitrator.corrections(), []);
-    assert_eq!(arbitrator.planned(), []);
+    assert_eq!(arbitrator.decision(), None);
     assert_eq!(arbitrator.least_path(), None);
     assert_eq!(arbitrator.planned_path(), None);
 
@@ -357,13 +340,15 @@ fn a_safety_round_plans_the_floors_it_lends() {
         LowPower,
         "the floor is lent: {allocation:?}"
     );
-    let wrong = each_planned_row_is_run(arbitrator.planned(), &allocation, &[(ASH, ash().rows)]);
+    let wrong = each_planned_row_is_run(
+        &decided(&arbitrator).planned,
+        &allocation,
+        &[(ASH, ash().rows)],
+    );
     assert!(
         wrong.is_empty(),
         "(agent, planned, runs) where the planned row is not the one run: {wrong:?}"
     );
-    let view = arbitrator.view(false).expect("a round ran");
-    assert_eq!(view.planned, arbitrator.planned());
 }
 
 /// **A `Stable` agent that keeps its envelope is planned the row it runs.**
@@ -393,7 +378,7 @@ fn a_stable_agent_keeping_its_envelope_is_planned_the_row_it_runs() {
         HighPerformance,
         "the envelope kept: {kept:?}"
     );
-    let wrong = each_planned_row_is_run(arbitrator.planned(), &kept, &[(ASH, ash().rows)]);
+    let wrong = each_planned_row_is_run(&decided(&arbitrator).planned, &kept, &[(ASH, ash().rows)]);
     assert!(
         wrong.is_empty(),
         "(agent, planned, runs) where the planned row is not the one run: {wrong:?}"
@@ -427,7 +412,7 @@ fn an_agent_answering_late_is_planned_the_row_it_runs() {
         HighPerformance,
         "the envelope kept: {kept:?}"
     );
-    let wrong = each_planned_row_is_run(arbitrator.planned(), &kept, &[(ASH, ash().rows)]);
+    let wrong = each_planned_row_is_run(&decided(&arbitrator).planned, &kept, &[(ASH, ash().rows)]);
     assert!(
         wrong.is_empty(),
         "(agent, planned, runs) where the planned row is not the one run: {wrong:?}"

@@ -84,10 +84,10 @@ pub use reconcile::Reconciliation;
 pub use retired::{is_retired, RetiredComponent};
 pub use save::{
     about_what_loads, capture_save, capture_save_reporting, check_save_sections, compose,
-    compose_reporting, prepare_game, prepare_game_with, prepare_save_with, read_save_file,
-    write_game, write_save_file, GameToOpen, GameToSave, GameZones, HeldSections, OpenZone,
-    Outline, SaveFile, SaveOpenError, SaveRecord, SaveSection, SaveSectionRegistration,
-    SaveSections, SavedZone, SectionUnread, SheetKey, SAVE_ENCODING_ID,
+    compose_reporting, prepare_game, prepare_save_with, read_save_file, write_game,
+    write_save_file, GameToOpen, GameToSave, GameZones, HeldSections, OpenZone, Outline, SaveFile,
+    SaveRecord, SaveSection, SaveSectionRegistration, SaveSections, SavedZone, SceneLoadError,
+    SectionUnread, SheetKey, SAVE_ENCODING_ID,
 };
 pub use scene_record::{ImprintRecord, PageRecord, SceneRecord};
 pub use sheet::{

@@ -105,13 +105,13 @@ fn the_dcc_seeds_its_book_and_publishes_what_it_learns() {
 
     assert!(decided, "the DCC opened an epoch");
     let first = first.expect("the first epoch was recorded");
-    let planned = (first.corrections.iter())
+    let planned = (first.decision.corrections.iter())
         .find(|(id, row, _)| *id == AgentId::new("renderer") && *row == StrategyId::LowPower)
         .map(|(_, _, correction)| *correction);
     assert!(
         planned.is_some_and(|c| (c.factor - 3.0).abs() < 1e-9),
         "the first round plans the floor as the profile learnt it: {:?}",
-        first.corrections
+        first.decision.corrections
     );
     assert!(published, "the seeded row is published: {seeded:?}");
     assert!(

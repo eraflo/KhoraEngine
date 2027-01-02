@@ -22,6 +22,7 @@ use crate::render::family::{LitInputs, RenderOutputs};
 use crate::render::recording::{
     record_clear, record_draws, record_transparent_pass, scene_color, scene_depth,
 };
+use crate::render::util::camera_uniforms;
 use crate::render::util::lit_draws::{collect_lit_draws, LitAssets, LitDraws, LitPipelines};
 use khora_core::math::Mat4;
 use khora_core::renderer::api::command::{
@@ -29,7 +30,6 @@ use khora_core::renderer::api::command::{
     RenderPassDescriptor,
 };
 use khora_core::renderer::api::ibl::fill_ibl_bind_group_entries;
-use khora_core::renderer::api::resource::{BufferId, CameraUniformData};
 use khora_core::renderer::api::shadow::bindings::fill_shadow_bind_group_entries;
 use khora_core::renderer::api::shadow::ShadowEntry;
 use khora_core::renderer::error::{RenderError, ResourceError};
@@ -39,13 +39,6 @@ use khora_core::renderer::{ForwardPlusTileConfig, GpuLight, GraphicsDevice};
 /// The first group-3 binding of the image-based lighting, after the light
 /// buffers, the shadow atlases and the tile lists.
 const IBL_BASE: u32 = 8;
-
-/// Reports a buffer the lane builds at its prepare, missing at a record.
-fn not_built(what: &str) -> RenderError {
-    RenderError::ResourceError(ResourceError::BackendError(format!(
-        "Forward+: {what} is not built"
-    )))
-}
 
 impl PlusGpu {
     /// Records the frame: the tile culling, then the opaque and the blended
@@ -71,29 +64,17 @@ impl PlusGpu {
             )?;
             return Ok(());
         };
-        let camera = CameraUniformData {
-            view_projection: view.view_proj.to_cols_array_2d(),
-            camera_position: [view.position.x, view.position.y, view.position.z, 1.0],
-        };
-        let camera_ring = self
-            .resources
-            .camera_ring
-            .as_mut()
-            .ok_or_else(|| not_built("the camera ring"))?;
+        let camera_ring = &mut self.resources.camera_ring;
         camera_ring.advance();
         camera_ring
-            .write(device, bytemuck::bytes_of(&camera))
+            .write(device, bytemuck::bytes_of(&camera_uniforms(view)))
             .map_err(RenderError::ResourceError)?;
         let camera_bind_group = *camera_ring.current_bind_group();
 
-        let buffers = self.cull_lights(config, inputs, &view.view_proj, device, out)?;
-        let lighting_bind_group = self.lighting_bind_group(inputs, device, &buffers)?;
+        self.cull_lights(config, inputs, &view.view_proj, device, out)?;
+        let lighting_bind_group = self.lighting_bind_group(inputs, device)?;
 
-        let model_ring = self
-            .resources
-            .model_ring
-            .as_mut()
-            .ok_or_else(|| not_built("the model ring"))?;
+        let model_ring = &mut self.resources.model_ring;
         model_ring.advance();
         let lent = out.scene.pipelines();
         let plain = self.resources.render_pipeline;
@@ -113,11 +94,11 @@ impl PlusGpu {
         )?;
 
         {
-            let color = [scene_color(&target, LoadOp::Clear(clear))];
+            let color = [scene_color(&target.color, LoadOp::Clear(clear))];
             let descriptor = RenderPassDescriptor {
                 label: Some("ForwardPlus Render Pass"),
                 color_attachments: &color,
-                depth_stencil_attachment: Some(scene_depth(&target, LoadOp::Clear(1.0))),
+                depth_stencil_attachment: Some(scene_depth(&target.depth, LoadOp::Clear(1.0))),
             };
             let encoder = out.scene.encoder();
             let mut pass = encoder.begin_render_pass(&descriptor)?;
@@ -136,7 +117,7 @@ impl PlusGpu {
     }
 
     /// Fills the tile grid, the lights and the culling uniforms, and records
-    /// the culling pass; returns the buffers the lighting group binds.
+    /// the culling pass.
     fn cull_lights(
         &mut self,
         config: &ForwardPlusTileConfig,
@@ -144,7 +125,7 @@ impl PlusGpu {
         view_proj: &Mat4,
         device: &dyn GraphicsDevice,
         out: &mut RenderOutputs<'_>,
-    ) -> Result<LightBuffers, RenderError> {
+    ) -> Result<(), RenderError> {
         let target = inputs.target;
         let resources = &mut self.resources;
         // The tile grid of the image this frame renders into; the light
@@ -154,27 +135,22 @@ impl PlusGpu {
             .ensure_tile_buffers(device, config, &grid)
             .map_err(RenderError::ResourceError)?;
         let tile_info = grid.tile_info(config.max_lights_per_tile);
-        let tile_info_buffer = resources
-            .tile_info_buffer
-            .ok_or_else(|| not_built("the tile info"))?;
         device
-            .write_buffer(tile_info_buffer, 0, bytemuck::cast_slice(&tile_info))
+            .write_buffer(
+                resources.tile_info_buffer,
+                0,
+                bytemuck::cast_slice(&tile_info),
+            )
             .map_err(RenderError::ResourceError)?;
 
         let (lights, shadow_view_projs) = gpu_lights(inputs);
-        let light_buffer = resources
-            .light_buffer
-            .ok_or_else(|| not_built("the light buffer"))?;
-        let shadow_view_projs_buffer = resources
-            .shadow_view_projs_buffer
-            .ok_or_else(|| not_built("the shadow matrices"))?;
         if !lights.is_empty() {
             device
-                .write_buffer(light_buffer, 0, bytemuck::cast_slice(&lights))
+                .write_buffer(resources.light_buffer, 0, bytemuck::cast_slice(&lights))
                 .map_err(RenderError::ResourceError)?;
             device
                 .write_buffer(
-                    shadow_view_projs_buffer,
+                    resources.shadow_view_projs_buffer,
                     0,
                     bytemuck::cast_slice(&shadow_view_projs),
                 )
@@ -189,19 +165,16 @@ impl PlusGpu {
             max_lights_per_tile: config.max_lights_per_tile,
             _padding: 0,
         };
-        let culling_buffer = resources
-            .culling_uniforms_buffer
-            .ok_or_else(|| not_built("the culling uniforms"))?;
         device
-            .write_buffer(culling_buffer, 0, bytemuck::bytes_of(&culling))
+            .write_buffer(
+                resources.culling_uniforms_buffer,
+                0,
+                bytemuck::bytes_of(&culling),
+            )
             .map_err(RenderError::ResourceError)?;
 
         // One workgroup per tile, before the draws that read the lists.
-        if let (Some(pipeline), Some(group), true) = (
-            resources.culling_pipeline,
-            resources.culling_bind_group,
-            grid.total() > 0,
-        ) {
+        if let (Some(lists), true) = (resources.tile_lists, grid.total() > 0) {
             let mut pass = out
                 .scene
                 .encoder()
@@ -209,24 +182,24 @@ impl PlusGpu {
                     label: Some("Forward+ Light Culling Pass"),
                     timestamp_writes: None,
                 });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_pipeline(&resources.culling_pipeline);
+            pass.set_bind_group(0, &lists.culling_bind_group, &[]);
             pass.dispatch_workgroups(grid.tiles_x, grid.tiles_y, 1);
         }
 
-        Ok(LightBuffers {
-            lights: light_buffer,
-            tile_info: tile_info_buffer,
-            shadow_view_projs: shadow_view_projs_buffer,
-        })
+        Ok(())
     }
 
     /// Returns the group-3 bind group, built when what it binds changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RenderError`] for a target without tiles, which has no light
+    /// lists to bind, or when the device refuses the group.
     fn lighting_bind_group(
         &mut self,
         inputs: &LitInputs<'_>,
         device: &dyn GraphicsDevice,
-        buffers: &LightBuffers,
     ) -> Result<BindGroupId, RenderError> {
         // The group-3 bind group: the light list (0), the shadow atlases
         // (1/2/3), the tile lists (4/5/6), the shadow matrices (7) and the
@@ -237,27 +210,28 @@ impl PlusGpu {
             .and_then(|frame| frame.bindings)
             .unwrap_or(self.neutral.shadows);
         let ibl = inputs.ibl.bindings().unwrap_or(self.neutral.ibl);
-        let layout = self
-            .resources
-            .lighting_layout
-            .ok_or_else(|| not_built("the lighting layout"))?;
-        let (Some(light_index_buffer), Some(light_grid_buffer)) = (
-            self.resources.light_index_buffer,
-            self.resources.light_grid_buffer,
-        ) else {
-            return Err(not_built("the light lists"));
+        let resources = &self.resources;
+        let Some(lists) = resources.tile_lists else {
+            return Err(RenderError::ResourceError(ResourceError::BackendError(
+                "Forward+: the light lists are not built".into(),
+            )));
         };
         self.lighting_group
-            .get((light_index_buffer, shadows, ibl), device, || {
-                let mut entries = vec![BindGroupEntry::buffer(g3::LIGHTS, buffers.lights, 0, None)];
+            .get((lists.light_index_buffer, shadows, ibl), device, || {
+                let mut entries = vec![BindGroupEntry::buffer(
+                    g3::LIGHTS,
+                    resources.light_buffer,
+                    0,
+                    None,
+                )];
                 fill_shadow_bind_group_entries(&shadows, &mut entries);
                 entries.extend([
-                    BindGroupEntry::buffer(g3::LIGHT_INDICES, light_index_buffer, 0, None),
-                    BindGroupEntry::buffer(g3::LIGHT_GRID, light_grid_buffer, 0, None),
-                    BindGroupEntry::buffer(g3::TILE_INFO, buffers.tile_info, 0, None),
+                    BindGroupEntry::buffer(g3::LIGHT_INDICES, lists.light_index_buffer, 0, None),
+                    BindGroupEntry::buffer(g3::LIGHT_GRID, lists.light_grid_buffer, 0, None),
+                    BindGroupEntry::buffer(g3::TILE_INFO, resources.tile_info_buffer, 0, None),
                     BindGroupEntry::buffer(
                         g3::SHADOW_VIEW_PROJS,
-                        buffers.shadow_view_projs,
+                        resources.shadow_view_projs_buffer,
                         0,
                         None,
                     ),
@@ -265,19 +239,12 @@ impl PlusGpu {
                 fill_ibl_bind_group_entries(&ibl, IBL_BASE, &mut entries);
                 device.create_bind_group(&BindGroupDescriptor {
                     label: Some("Forward+ Lighting Bind Group"),
-                    layout,
+                    layout: resources.lighting_layout,
                     entries: &entries,
                 })
             })
             .map_err(RenderError::ResourceError)
     }
-}
-
-/// The light buffers the culling pass fills and the lighting group binds.
-struct LightBuffers {
-    lights: BufferId,
-    tile_info: BufferId,
-    shadow_view_projs: BufferId,
 }
 
 /// Returns each light with its shadow entry, and the shadow view-projections

@@ -21,7 +21,7 @@ use khora_core::asset::AssetUUID;
 use khora_core::ecs::ZoneId;
 
 use crate::scene::dormant::{rewrite, sheet_of};
-use crate::scene::{SaveFile, SaveOpenError, SaveRecord, SheetKey};
+use crate::scene::{SaveFile, SaveRecord, SceneLoadError, SheetKey};
 
 /// A save being changed, its sheets decoded.
 #[derive(Clone)]
@@ -117,11 +117,12 @@ pub(super) fn key_of(place: Option<ZoneId>) -> SheetKey {
     place.map_or(SheetKey::Game, SheetKey::Zone)
 }
 
-fn why(error: SaveOpenError) -> String {
+fn why(error: SceneLoadError) -> String {
     match error {
-        SaveOpenError::Read(error) => error.to_string(),
-        SaveOpenError::Load(failure) => failure.message,
+        SceneLoadError::Read(error) => error.to_string(),
+        SceneLoadError::Load(failure) => failure.message,
+        SceneLoadError::Section(unread) => unread.to_string(),
         // A sheet lies over no level of its own.
-        SaveOpenError::OtherLevel { .. } => "the save is of another level".to_owned(),
+        SceneLoadError::OtherLevel { .. } => "the save is of another level".to_owned(),
     }
 }

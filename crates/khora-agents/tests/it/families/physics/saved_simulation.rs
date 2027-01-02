@@ -38,7 +38,7 @@ fn save_and_load_over(playing: &Rig, level: &SceneRecord, now: &SceneRecord) -> 
     let game = compose(now, &save, &NoStamps)
         .unwrap_or_else(|error| panic!("the save is not laid over the level: {error}"));
     let mut world = World::new();
-    prepare_game(&mut world, game)
+    prepare_game(&mut world, &game)
         .unwrap_or_else(|error| panic!("the game does not load: {error}"))
         .commit(&mut world, Identity::Keep);
     Rig::of(world)

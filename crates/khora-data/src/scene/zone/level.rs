@@ -21,11 +21,12 @@ use khora_core::asset::AssetUUID;
 use khora_core::ecs::{PersistentId, ZoneId};
 
 use crate::ecs::{SerializableTraveller, Traveller};
+use crate::scene::declared_cells::AsTheyAre;
 use crate::scene::dormant::without_gaps;
 use crate::scene::entity_refs::parent_in;
 use crate::scene::pages::{component, components_of, owned, Pages};
 use crate::scene::record::{from_record, Record, ReportEntry, ReportKind};
-use crate::scene::sheet::{named_by, Apart, PARENT};
+use crate::scene::sheet::{named_by, PARENT};
 use crate::scene::stamp::{members_moved, remap_record};
 use crate::scene::{expand_reporting, LoadFailure, SceneRecord, StampSource};
 
@@ -316,7 +317,7 @@ fn up_from(
 
 /// Returns the traveller `value` holds; one that cannot be read is refused where it loads.
 pub(in crate::scene) fn traveller_in(value: &Record) -> Option<Traveller> {
-    let read = from_record::<SerializableTraveller>(value, &mut Apart);
+    let read = from_record::<SerializableTraveller>(value, &mut AsTheyAre);
     read.ok().map(Traveller::from)
 }
 

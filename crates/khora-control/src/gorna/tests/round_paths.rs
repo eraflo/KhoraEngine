@@ -118,7 +118,7 @@ struct Upgraded {
     /// `ash`, for the test to change.
     ash: Arc<Mutex<Running>>,
     /// Both, as a round asks them.
-    agents: [Arc<Mutex<dyn Agent>>; 2],
+    agents: [Arc<HeldAgent>; 2],
 }
 
 fn both_on_their_upgrades() -> Upgraded {
@@ -138,7 +138,7 @@ fn both_on_their_upgrades() -> Upgraded {
 
 /// The row the last round planned for `name`, `None` when it kept its envelope.
 fn planned_row(arbitrator: &GornaArbitrator, name: &'static str) -> Option<StrategyId> {
-    (arbitrator.planned().iter())
+    (decided(arbitrator).planned.iter())
         .find(|(agent, _)| *agent == AgentId::new(name))
         .map(|(_, row)| *row)
 }
@@ -254,11 +254,9 @@ fn a_least_target_changes_nothing_of_what_is_lent() {
             let what = format!("round {round} of {target_ms} ms, {least:?} asked");
             assert!(asked.least_path().is_some(), "{what}");
             assert_eq!(with, without, "{what}");
-            assert_eq!(asked.in_force(), plain.in_force(), "{what}");
-            assert_eq!(asked.planned(), plain.planned(), "{what}");
+            assert_eq!(asked.decision(), plain.decision(), "{what}");
             assert_eq!(asked.planned_path(), plain.planned_path(), "{what}");
-            assert_eq!(asked.why(), plain.why(), "{what}");
-            assert_eq!(asked.target(), plain.target(), "{what}");
+            assert_eq!(decided(&asked).target, decided(&plain).target, "{what}");
         }
     }
 }
@@ -278,7 +276,7 @@ fn the_planned_path_is_the_last_rounds() {
         arbitrator.planned_path(),
         Some(on_host(16)),
         "planned {:?}",
-        arbitrator.planned()
+        decided(&arbitrator).planned
     );
 
     round_of_two(&mut arbitrator, &frame(3.5));
@@ -423,11 +421,11 @@ fn a_noisy_row_counts_at_its_mean_in_the_planned_path() {
     round_of_two(&mut arbitrator, &frame(WIDE));
 
     assert_eq!(planned_row(&arbitrator, "elm"), Some(HighPerformance));
-    let learnt = (arbitrator.corrections().iter())
+    let learnt = (decided(&arbitrator).corrections.iter())
         .find(|(agent, row, _)| *agent == AgentId::new("elm") && *row == HighPerformance)
         .map(|(_, _, correction)| *correction)
         .expect("the upgrade is corrected");
-    let cautious = learnt.planned(arbitrator.planning().caution);
+    let cautious = learnt.planned(decided(&arbitrator).planning.caution);
     assert!(cautious > 1.125, "planned with caution: {cautious}");
     let path = arbitrator.planned_path().expect("a round ran").cpu;
     assert!(
@@ -522,9 +520,9 @@ fn the_growth_expected_is_left_out_of_the_planned_path() {
     let grown = at_the_floors(WIDE).run(&mut arbitrator, &agents);
 
     assert!(
-        arbitrator.planning().growth_of(ash) > 1.4,
+        decided(&arbitrator).planning.growth_of(ash) > 1.4,
         "the round expects `ash` to grow: {:?}",
-        arbitrator.planning()
+        decided(&arbitrator).planning
     );
     assert!(
         lent_to(&grown, "ash").time.cpu > us(11_300),

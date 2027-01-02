@@ -17,7 +17,7 @@
 //! Its pass sits between the opaque and the blended draws. See the book:
 //! concepts/rendering.md, "Transparency, and the order it needs".
 
-use super::{SkyboxFamily, SkyboxOutputs};
+use std::borrow::Cow;
 use std::time::Duration;
 
 use khora_core::agent::gorna::StrategyId;
@@ -27,16 +27,31 @@ use khora_core::lane::io::{Target, TargetKey};
 use khora_core::lane::level::{Impact, Level};
 use khora_core::lane::LaneError;
 use khora_core::lane::{Lane, LaneReport};
-use khora_core::renderer::api::command::{BindGroupId, BindGroupLayoutId};
+use khora_core::renderer::api::command::{
+    BindGroupDescriptor, BindGroupEntry, BindGroupId, BindGroupLayoutEntry, BindGroupLayoutId,
+    BindingResource, LoadOp, RenderPassDescriptor,
+};
 use khora_core::renderer::api::ibl::IblGpuBindings;
-use khora_core::renderer::api::pipeline::RenderPipelineId;
-use khora_core::renderer::api::resource::{BufferId, TextureViewId};
+use khora_core::renderer::api::pipeline::{
+    LayoutSpec, PipelineSpec, PrimitiveStateDescriptor, PrimitiveTopology, RenderPipelineId,
+};
+use khora_core::renderer::api::resource::{BufferUsage, TextureViewId};
+use khora_core::renderer::api::shader::ShaderVariantKey;
+use khora_core::renderer::api::util::ShaderStageFlags;
 use khora_core::renderer::error::{RenderError, ResourceError};
 use khora_core::renderer::traits::{CommandEncoder, PipelineSystem, RenderPassError};
 use khora_core::renderer::GraphicsDevice;
 use khora_data::render::RenderWorld;
 use khora_data::IblBaker;
 use khora_macros::LaneInputs;
+
+use super::{SkyboxFamily, SkyboxOutputs};
+use crate::render::recording::{scene_color, scene_depth};
+use crate::render::util::kept_bind_groups::KeptBindGroups;
+use crate::render::util::target_state::{
+    occluded_depth_state, scene_color_targets, scene_multisample,
+};
+use crate::render::util::{single_uniform_layout, Block, TargetPipeline};
 
 /// The cache label of the group-0 (inverse view-projection and camera) layout.
 const SKY_UNIFORM_LAYOUT_LABEL: &str = "skybox_uniform_layout";
@@ -125,18 +140,9 @@ impl Lane for SkyboxLane {
             ),
         };
         let wanted = key.filter(|key| key.depth.is_some());
-        if sky.pipeline.map(|(built_for, _)| built_for) != wanted {
-            sky.pipeline = match wanted {
-                Some(key) => {
-                    let pipeline = pipelines
-                        .pipeline(device, &skybox_pipeline_spec(key))
-                        .map_err(|error| LaneError::InitializationFailed(Box::new(error)))?;
-                    Some((key, pipeline))
-                }
-                None => None,
-            };
-        }
-        Ok(())
+        sky.pipeline
+            .retarget(device, pipelines, wanted, skybox_pipeline_spec)
+            .map_err(|error| LaneError::InitializationFailed(Box::new(error)))
     }
 
     /// Paints the sky, or leaves the pass empty without a baked cube, a camera
@@ -159,7 +165,7 @@ impl Lane for SkyboxLane {
         let Some(view) = inputs.render_world.views.first() else {
             return Ok(done);
         };
-        let (Some(depth), Some((_, pipeline))) = (inputs.target.depth, sky.pipeline) else {
+        let (Some(depth), Some(pipeline)) = (inputs.target.depth, sky.pipeline.get()) else {
             return Ok(done);
         };
         // The fragment reconstructs its world ray from the inverse
@@ -169,21 +175,22 @@ impl Lane for SkyboxLane {
         };
 
         let device = out.pass.device();
-        let env_bind_group = env_bind_group(sky, device, &ibl)
+        let env_bind_group = sky
+            .env_bind_group(device, &ibl)
             .map_err(|error| LaneError::ExecutionFailed(Box::new(error)))?;
         let uniforms = SkyUniforms {
             inv_view_proj: inv_view_proj.to_cols_array_2d(),
             camera_pos: [view.position.x, view.position.y, view.position.z, 1.0],
         };
         device
-            .write_buffer(sky.sky_buffer, 0, bytemuck::bytes_of(&uniforms))
+            .write_buffer(sky.uniforms.buffer, 0, bytemuck::bytes_of(&uniforms))
             .map_err(|error| LaneError::ExecutionFailed(Box::new(error)))?;
         draw_sky(
             out.pass.encoder(),
             inputs.target.color,
             depth,
             pipeline,
-            sky.sky_bind_group,
+            sky.uniforms.bind_group,
             env_bind_group,
         )?;
         Ok(done)
@@ -191,7 +198,7 @@ impl Lane for SkyboxLane {
 
     fn shutdown(&mut self, gpu: &mut GpuSetup<'_>) {
         if let (Some(sky), Some(device)) = (self.gpu.take(), gpu.device()) {
-            destroy_sky_gpu(sky, device);
+            sky.destroy(device);
         }
     }
 }
@@ -201,15 +208,52 @@ impl Lane for SkyboxLane {
 struct SkyGpu {
     /// The group-1 layout the env bind group is made with.
     env_layout: BindGroupLayoutId,
-    /// The uniform block.
-    sky_buffer: BufferId,
-    /// The group-0 bind group over the uniform block.
-    sky_bind_group: BindGroupId,
-    /// The pipeline and the target it was built for; `None` for a target
-    /// without depth, which the sky cannot test against.
-    pipeline: Option<(TargetKey, RenderPipelineId)>,
-    /// The env-cube bind group and the cube view it binds.
-    env_bind_group: Option<(TextureViewId, BindGroupId)>,
+    /// The group-0 uniform block, holding one [`SkyUniforms`].
+    uniforms: Block,
+    /// None for a target without depth, which the sky cannot test against.
+    pipeline: TargetPipeline,
+    /// The one env-cube bind group, keyed by the cube view it binds.
+    env_bind_groups: KeptBindGroups<TextureViewId>,
+}
+
+impl SkyGpu {
+    /// Returns the bind group over `ibl`'s environment cube, kept while the cube stays
+    /// the same.
+    ///
+    /// A new cube destroys the previous group: its cube belongs to a replaced bake.
+    fn env_bind_group(
+        &mut self,
+        device: &dyn GraphicsDevice,
+        ibl: &IblGpuBindings,
+    ) -> Result<BindGroupId, ResourceError> {
+        let layout = self.env_layout;
+        self.env_bind_groups.get(ibl.env_cube, device, || {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some("skybox_env_bg"),
+                layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(ibl.env_cube),
+                        _phantom: std::marker::PhantomData,
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::Sampler(ibl.sampler),
+                        _phantom: std::marker::PhantomData,
+                    },
+                ],
+            })
+        })
+    }
+
+    /// Gives back what the lane built.
+    ///
+    /// The pipeline and the layouts are the `PipelineSystem`'s, so they stay.
+    fn destroy(mut self, device: &dyn GraphicsDevice) {
+        self.env_bind_groups.destroy(device);
+        self.uniforms.destroy(device);
+    }
 }
 
 /// What the skybox lane reads each frame: the camera, the target it paints
@@ -227,107 +271,42 @@ pub struct SkyboxInputs<'f> {
     pub ibl: &'f IblBaker,
 }
 
-/// Builds the layouts, the uniform block and its bind group.
-///
-/// A refused bind group gives the buffer back.
+/// Builds the layouts and the uniform block.
 fn build_sky_gpu(
     device: &dyn GraphicsDevice,
-    pipeline_system: &dyn PipelineSystem,
+    pipelines: &dyn PipelineSystem,
 ) -> Result<SkyGpu, RenderError> {
-    use khora_core::renderer::api::command::{
-        BindGroupDescriptor, BindGroupEntry, BindingResource, BufferBinding,
-    };
-    use khora_core::renderer::api::resource::{BufferDescriptor, BufferUsage};
-    use std::borrow::Cow;
-
     // Layouts belong to the PipelineSystem, which caches them.
-    let sky_layout = pipeline_system.inline_layout(
-        device,
-        SKY_UNIFORM_LAYOUT_LABEL,
-        &sky_uniform_layout_entries(),
-    )?;
+    let uniform_layout =
+        pipelines.inline_layout(device, SKY_UNIFORM_LAYOUT_LABEL, &uniform_layout_entries())?;
     let env_layout =
-        pipeline_system.inline_layout(device, SKY_ENV_LAYOUT_LABEL, &env_layout_entries())?;
-
-    let sky_buffer = device
-        .create_buffer(&BufferDescriptor {
-            label: Some(Cow::Borrowed("skybox_uniform_ubo")),
-            size: std::mem::size_of::<SkyUniforms>() as u64,
-            usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
-            mapped_at_creation: false,
-        })
-        .map_err(RenderError::ResourceError)?;
-    let sky_bind_group = device.create_bind_group(&BindGroupDescriptor {
-        label: Some("skybox_uniform_bg"),
-        layout: sky_layout,
-        entries: &[BindGroupEntry {
-            binding: 0,
-            resource: BindingResource::Buffer(BufferBinding {
-                buffer: sky_buffer,
-                offset: 0,
-                size: None,
-            }),
-            _phantom: std::marker::PhantomData,
-        }],
-    });
-    match sky_bind_group {
-        Ok(sky_bind_group) => Ok(SkyGpu {
-            env_layout,
-            sky_buffer,
-            sky_bind_group,
-            pipeline: None,
-            env_bind_group: None,
-        }),
-        Err(error) => {
-            if let Err(e) = device.destroy_buffer(sky_buffer) {
-                log::warn!("SkyboxLane: could not destroy the uniform buffer: {e:?}");
-            }
-            Err(RenderError::ResourceError(error))
-        }
-    }
-}
-
-/// Gives back what the lane built.
-///
-/// The pipeline and the layouts are the `PipelineSystem`'s, so they stay.
-fn destroy_sky_gpu(sky: SkyGpu, device: &dyn GraphicsDevice) {
-    if let Some((_, group)) = sky.env_bind_group {
-        if let Err(e) = device.destroy_bind_group(group) {
-            log::warn!("SkyboxLane: could not destroy the environment bind group: {e:?}");
-        }
-    }
-    if let Err(e) = device.destroy_bind_group(sky.sky_bind_group) {
-        log::warn!("SkyboxLane: could not destroy the uniform bind group: {e:?}");
-    }
-    if let Err(e) = device.destroy_buffer(sky.sky_buffer) {
-        log::warn!("SkyboxLane: could not destroy the uniform buffer: {e:?}");
-    }
+        pipelines.inline_layout(device, SKY_ENV_LAYOUT_LABEL, &env_layout_entries())?;
+    let uniforms = Block::new(
+        device,
+        uniform_layout,
+        std::mem::size_of::<SkyUniforms>() as u64,
+        BufferUsage::UNIFORM,
+        "skybox_uniform",
+    )
+    .map_err(RenderError::ResourceError)?;
+    Ok(SkyGpu {
+        env_layout,
+        uniforms,
+        pipeline: TargetPipeline::default(),
+        env_bind_groups: KeptBindGroups::new(1),
+    })
 }
 
 /// Returns the group-0 layout: one uniform buffer, seen by the fragment stage only.
-fn sky_uniform_layout_entries() -> Vec<khora_core::renderer::api::command::BindGroupLayoutEntry> {
-    use khora_core::renderer::api::command::{
-        BindGroupLayoutEntry, BindingType, BufferBindingType,
-    };
-    use khora_core::renderer::api::util::ShaderStageFlags;
-    vec![BindGroupLayoutEntry {
-        binding: 0,
-        visibility: ShaderStageFlags::FRAGMENT,
-        ty: BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-    }]
+fn uniform_layout_entries() -> Vec<BindGroupLayoutEntry> {
+    single_uniform_layout(ShaderStageFlags::FRAGMENT, false)
 }
 
 /// Returns the group-1 layout: environment cube at 0, filtering sampler at 1.
-fn env_layout_entries() -> Vec<khora_core::renderer::api::command::BindGroupLayoutEntry> {
+fn env_layout_entries() -> Vec<BindGroupLayoutEntry> {
     use khora_core::renderer::api::command::{
-        BindGroupLayoutEntry, BindingType, SamplerBindingType, TextureSampleType,
-        TextureViewDimension,
+        BindingType, SamplerBindingType, TextureSampleType, TextureViewDimension,
     };
-    use khora_core::renderer::api::util::ShaderStageFlags;
     vec![
         BindGroupLayoutEntry {
             binding: 0,
@@ -348,20 +327,8 @@ fn env_layout_entries() -> Vec<khora_core::renderer::api::command::BindGroupLayo
 
 /// Returns the skybox's pipeline for a target of `key`'s formats.
 ///
-/// A fullscreen triangle, depth-tested `LessEqual` without writing depth, so it
-/// sits behind every mesh.
-fn skybox_pipeline_spec(key: TargetKey) -> khora_core::renderer::api::pipeline::PipelineSpec {
-    use khora_core::renderer::api::pipeline::enums::{CompareFunction, PrimitiveTopology};
-    use khora_core::renderer::api::pipeline::state::{
-        ColorWrites, DepthBiasState, StencilFaceState,
-    };
-    use khora_core::renderer::api::pipeline::{
-        ColorTargetStateDescriptor, DepthStencilStateDescriptor, LayoutSpec,
-        MultisampleStateDescriptor, PipelineSpec, PrimitiveStateDescriptor,
-    };
-    use khora_core::renderer::api::shader::ShaderVariantKey;
-    use std::borrow::Cow;
-
+/// A fullscreen triangle occluded by every mesh.
+fn skybox_pipeline_spec(key: TargetKey) -> PipelineSpec {
     PipelineSpec {
         label: "Skybox Pipeline",
         shader: "khora::pipelines::skybox",
@@ -369,7 +336,7 @@ fn skybox_pipeline_spec(key: TargetKey) -> khora_core::renderer::api::pipeline::
         bind_group_layouts: vec![
             LayoutSpec::Inline {
                 label: SKY_UNIFORM_LAYOUT_LABEL,
-                entries: Cow::Owned(sky_uniform_layout_entries()),
+                entries: Cow::Owned(uniform_layout_entries()),
             },
             LayoutSpec::Inline {
                 label: SKY_ENV_LAYOUT_LABEL,
@@ -383,69 +350,12 @@ fn skybox_pipeline_spec(key: TargetKey) -> khora_core::renderer::api::pipeline::
             topology: PrimitiveTopology::TriangleList,
             ..Default::default()
         },
-        // The sky is emitted at the far plane (clip z = 1): LessEqual passes
-        // only the background pixels the geometry left untouched.
-        depth_stencil: key.depth.map(|format| DepthStencilStateDescriptor {
-            format,
-            depth_write_enabled: false,
-            depth_compare: CompareFunction::LessEqual,
-            stencil_front: StencilFaceState::default(),
-            stencil_back: StencilFaceState::default(),
-            stencil_read_mask: 0,
-            stencil_write_mask: 0,
-            bias: DepthBiasState::default(),
-        }),
-        color_targets: vec![ColorTargetStateDescriptor {
-            format: key.color,
-            blend: None,
-            write_mask: ColorWrites::ALL,
-        }],
-        multisample: MultisampleStateDescriptor {
-            count: crate::render::util::sample_count(key.samples),
-            mask: !0,
-            alpha_to_coverage_enabled: false,
-        },
+        // The sky is emitted at the far plane (clip z = 1): only the pixels
+        // the geometry left untouched pass the test.
+        depth_stencil: occluded_depth_state(key),
+        color_targets: scene_color_targets(key, false),
+        multisample: scene_multisample(key),
     }
-}
-
-/// Returns the bind group over `ibl`'s environment cube, kept while the cube stays the same.
-///
-/// A new cube destroys the previous group: its cube belongs to a replaced bake.
-fn env_bind_group(
-    sky: &mut SkyGpu,
-    device: &dyn GraphicsDevice,
-    ibl: &IblGpuBindings,
-) -> Result<BindGroupId, ResourceError> {
-    use khora_core::renderer::api::command::{
-        BindGroupDescriptor, BindGroupEntry, BindingResource,
-    };
-    if let Some((cube, group)) = sky.env_bind_group {
-        if cube == ibl.env_cube {
-            return Ok(group);
-        }
-    }
-    let group = device.create_bind_group(&BindGroupDescriptor {
-        label: Some("skybox_env_bg"),
-        layout: sky.env_layout,
-        entries: &[
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(ibl.env_cube),
-                _phantom: std::marker::PhantomData,
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::Sampler(ibl.sampler),
-                _phantom: std::marker::PhantomData,
-            },
-        ],
-    })?;
-    if let Some((_, stale)) = sky.env_bind_group.replace((ibl.env_cube, group)) {
-        if let Err(e) = device.destroy_bind_group(stale) {
-            log::warn!("SkyboxLane: destroying the previous env bind group failed: {e:?}");
-        }
-    }
-    Ok(group)
 }
 
 /// Records the background pass over the scene's colour and depth.
@@ -464,33 +374,10 @@ fn draw_sky(
     sky_bind_group: BindGroupId,
     env_bind_group: BindGroupId,
 ) -> Result<(), RenderPassError> {
-    use khora_core::renderer::api::command::{
-        LoadOp, Operations, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
-        RenderPassDescriptor, StoreOp,
-    };
-
-    let color_attachment = RenderPassColorAttachment {
-        view: &color,
-        resolve_target: None,
-        ops: Operations {
-            load: LoadOp::Load,
-            store: StoreOp::Store,
-        },
-        base_array_layer: 0,
-        base_mip_level: 0,
-    };
     let pass_desc = RenderPassDescriptor {
         label: Some("Skybox Pass"),
-        color_attachments: &[color_attachment],
-        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-            view: &depth,
-            depth_ops: Some(Operations {
-                load: LoadOp::Load,
-                store: StoreOp::Store,
-            }),
-            stencil_ops: None,
-            base_array_layer: 0,
-        }),
+        color_attachments: &[scene_color(&color, LoadOp::Load)],
+        depth_stencil_attachment: Some(scene_depth(&depth, LoadOp::Load)),
     };
 
     let mut pass = encoder.begin_render_pass(&pass_desc)?;

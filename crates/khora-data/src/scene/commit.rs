@@ -16,13 +16,9 @@
 //!
 //! See the book: concepts/serialization.md, "Atomic loading".
 
-use std::sync::Arc;
-
-use super::apply::{prepare_shared, readings, Applied, Identity, LoadFailure, Prepared, Source};
+use super::apply::{Applied, Identity, LoadFailure, Prepared};
 use super::lands::Lands;
-use super::prepared::ZoneRead;
 use super::record::{LoadReport, ReportEntry, ReportKind};
-use super::zone::prepare_among;
 use crate::ecs::World;
 
 impl Prepared {
@@ -35,7 +31,7 @@ impl Prepared {
 
     /// Returns whether `world`'s components are those this load was prepared against.
     ///
-    /// A load that is not current is prepared again as it commits.
+    /// A load that is not current adds nothing as it commits.
     pub fn is_current(&self, world: &World) -> bool {
         self.generation == world.components().generation()
     }
@@ -50,14 +46,8 @@ impl Prepared {
 
     /// Adds everything the load read, giving the entities `identity`'s identities.
     ///
-    /// A load whose world's components changed since it was prepared, or whom
-    /// it names or wakes, is prepared again from what it was read from, as it
-    /// was first prepared (a scene, a game or a zone), and lands as a load
-    /// prepared now would.
-    ///
-    /// Never fails: a load prepared for another world, or one that fails when
-    /// prepared again against changed components, adds nothing and reports
-    /// `NotLoaded`.
+    /// Never fails: a load prepared for another world, or for this one before its components
+    /// or those it names or wakes changed, adds nothing and reports `NotLoaded`.
     ///
     /// An opening lands in its zone, and its level's travellers are let off it. A game lands
     /// each part in its zone, with those of its zones left that something names asleep.
@@ -72,15 +62,20 @@ impl Prepared {
             return not_loaded(self.report, reason);
         }
         let lands = std::mem::take(&mut self.lands);
-        // First: a load prepared again finds them asleep, under the ids its zones keep.
+        // First: what it brings may name them.
         if let Lands::Game(game) = &lands {
             for (sleepers, people) in &game.asleep {
                 let are_held = world.bring_asleep(sleepers, people, &self.hold);
                 debug_assert!(are_held, "their ids are the load's");
             }
         }
-        let landed = self.up_to_date(world);
-        let landed = landed.and_then(|load| load.land(world, identity, &lands));
+        let landed = match self.is_current(world) && self.binds_as_now(world) {
+            true => self.land(world, identity, &lands),
+            false => Err(LoadFailure {
+                report: self.report,
+                ..LoadFailure::new("the world changed since it was prepared")
+            }),
+        };
         match (&landed, lands) {
             (Ok(_), Lands::Whole) => {}
             (Ok(_), Lands::Opening(opening)) => {
@@ -95,25 +90,6 @@ impl Prepared {
             (Err(_), _) => {}
         }
         landed.unwrap_or_else(|failure| not_loaded(failure.report, failure.message))
-    }
-
-    /// Returns the load as `world` is now: itself, or prepared again when the world's components
-    /// or the entities it names changed.
-    fn up_to_date(self, world: &mut World) -> Result<Self, LoadFailure> {
-        if self.is_current(world) && self.binds_as_now(world) {
-            return Ok(self);
-        }
-        let Some(source) = self.source.clone() else {
-            log::error!("a load kept no source and its components changed; nothing is added");
-            return Err(LoadFailure {
-                report: self.report,
-                ..LoadFailure::new("its components changed since it was prepared")
-            });
-        };
-        drop(self);
-        source.prepare_now(world).inspect_err(|failure| {
-            log::error!("a load prepared before its components changed fails now: {failure}");
-        })
     }
 
     /// Adds everything the load read where `lands` says, prepared against `world` as it is.
@@ -180,26 +156,6 @@ impl Prepared {
     }
 }
 
-impl Source {
-    /// Prepares the load again from its source, against `world` as it is now.
-    fn prepare_now(&self, world: &mut World) -> Result<Prepared, LoadFailure> {
-        match self {
-            Self::Record(record, kept) => prepare_shared(world, Arc::clone(record), *kept),
-            Self::Zone(read) => {
-                let directory = world.directory();
-                let (catalog, hold) = readings(world, read.record.entities.len());
-                let sleepers = read.sleepers.as_ref();
-                let sleepers = sleepers.and_then(|sleepers| world.sleepers(sleepers.number));
-                let read = ZoneRead {
-                    sleepers,
-                    ..read.clone()
-                };
-                prepare_among(&catalog, hold, read, &directory)
-            }
-        }
-    }
-}
-
 /// Returns what a load that could not land gives back: no entity, a `NotLoaded` entry saying why.
 fn not_loaded(mut report: LoadReport, reason: String) -> Applied {
     report.entries.push(ReportEntry {
@@ -223,8 +179,6 @@ mod tests {
         ComponentProvenance, FieldKind, PackedField, PackedLayout, RuntimeComponentDecl,
         SemanticDomain, Transform, World,
     };
-    use crate::scene::apply::prepare_in_place;
-    use crate::scene::component_registration::Kept;
     use crate::scene::record::ReportKind;
     use crate::scene::{capture_world, prepare, Identity, SceneRecord};
 
@@ -255,34 +209,12 @@ mod tests {
             .expect("`Charge` registers");
     }
 
-    /// **A load without its source lands as it would with it**, but in a world whose
-    /// components changed it has nothing to be prepared again from: it adds nothing.
-    #[test]
-    fn a_load_without_its_source_lands_only_in_the_world_it_was_prepared_for() {
-        let mut world = World::new();
-        let prepared = prepare(&mut world, one_entity()).expect("prepares");
-        let applied = prepared.without_source().commit(&mut world, Identity::Keep);
-        assert_eq!((applied.entities.len(), world.entity_count()), (1, 1));
-
-        let prepared = prepare(&mut world, one_entity()).expect("prepares");
-        register_charge(&mut world);
-        let applied = prepared
-            .without_source()
-            .commit(&mut world, Identity::Fresh);
-        assert_eq!(world.entity_count(), 1);
-        let kinds: Vec<_> = applied.report.entries.iter().map(|one| &one.kind).collect();
-        assert!(
-            matches!(kinds[..], [ReportKind::NotLoaded { .. }]),
-            "{kinds:?}"
-        );
-    }
-
     #[test]
     fn a_load_is_for_the_world_it_was_prepared_in_only() {
         let record = one_entity();
         let mut world = World::new();
         let other = World::new();
-        let prepared = prepare(&mut world, record.clone()).expect("prepares");
+        let prepared = prepare(&mut world, &record).expect("prepares");
 
         assert!(prepared.is_for(&world));
         assert!(!prepared.is_for(&other));
@@ -293,7 +225,7 @@ mod tests {
     fn a_load_stops_being_current_once_its_world_registers_a_component() {
         let record = one_entity();
         let mut world = World::new();
-        let prepared = prepare(&mut world, record).expect("prepares");
+        let prepared = prepare(&mut world, &record).expect("prepares");
         assert!(prepared.is_current(&world));
 
         register_charge(&mut world);
@@ -303,23 +235,10 @@ mod tests {
     }
 
     #[test]
-    fn a_prepared_load_is_prepared_again_when_its_components_changed() {
-        let mut world = World::new();
-        let prepared = prepare(&mut world, one_entity()).expect("prepares");
-        register_charge(&mut world);
-
-        let applied = prepared.commit(&mut world, Identity::Keep);
-
-        assert_eq!(applied.entities.len(), 1);
-        assert!(applied.report.entries.is_empty());
-        assert_eq!(world.iter_entities().count(), 1);
-    }
-
-    #[test]
-    fn a_stale_load_with_nothing_to_prepare_again_from_adds_nothing() {
+    fn a_load_whose_world_registered_a_component_since_adds_nothing() {
         let record = one_entity();
         let mut world = World::new();
-        let prepared = prepare_in_place(&mut world, &record, Kept::Scene).expect("prepares");
+        let prepared = prepare(&mut world, &record).expect("prepares");
         register_charge(&mut world);
 
         let applied = prepared.commit(&mut world, Identity::Keep);

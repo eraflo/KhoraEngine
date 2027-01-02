@@ -18,13 +18,15 @@ mod block;
 pub mod dynamic_uniform_ring_buffer;
 pub(crate) mod kept_bind_groups;
 pub(crate) mod lit_draws;
+mod target_pipeline;
 pub(crate) mod target_state;
 mod uniform_layout;
 pub mod uniform_ring_buffer;
 pub(crate) mod variant_pipelines;
 
-pub(crate) use block::Block;
+pub(crate) use block::{camera_uniforms, Block};
 pub use dynamic_uniform_ring_buffer::DynamicUniformRingBuffer;
+pub(crate) use target_pipeline::TargetPipeline;
 pub(crate) use uniform_layout::single_uniform_layout;
 pub use uniform_ring_buffer::UniformRingBuffer;
 

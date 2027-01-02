@@ -65,8 +65,8 @@ impl ExecutionScheduler {
         }
         // Lent before anything locks an agent: the whole frame runs on one epoch.
         self.lend_allocation(&inactive);
-        self.roster.refresh(&self.registry, &self.known, &inactive);
-        swap_layers(self.roster.met(), runtime);
+        self.roster.refresh(&self.registry, &inactive);
+        swap_layers(self.roster.agents(), runtime);
         self.begun = true;
     }
 
@@ -92,8 +92,8 @@ impl ExecutionScheduler {
         let inactive = inactive_families(&runtime);
 
         // The families, the frame start having lent and swapped.
-        self.roster.refresh(&self.registry, &self.known, &inactive);
-        let met = Arc::clone(self.roster.met());
+        self.roster.refresh(&self.registry, &inactive);
+        let agents = Arc::clone(self.roster.agents());
 
         let fixed_rounds = self.advance_clocks(now, &runtime);
 
@@ -116,7 +116,7 @@ impl ExecutionScheduler {
         // The event pass: every agent whose place gathered a wake is woken
         // for it, once the bus is built and before any layer runs. A quiet
         // agent is neither called nor locked.
-        wake_agents(&met, &runtime, &bus);
+        wake_agents(&agents, &runtime, &bus);
 
         // Read-only from here on; the worker pool needs an owned `Arc<LaneBus>`
         // to make a concurrent wave's jobs `'static`.
@@ -124,10 +124,10 @@ impl ExecutionScheduler {
 
         // The families at the background with mail start a run off the
         // frame, on this frame's bus; nothing waits for it.
-        self.background.start(&met, &runtime, &bus);
+        self.background.start(&agents, &runtime, &bus);
         // The layers the event pass asked to prepare start too, beside
         // the installed ones, which keep running until they land.
-        self.background.prepare(&met, &runtime, &bus);
+        self.background.prepare(&agents, &runtime, &bus);
 
         let mut run = FrameRun {
             runtime: &runtime,

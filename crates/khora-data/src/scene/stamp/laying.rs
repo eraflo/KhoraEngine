@@ -14,13 +14,18 @@
 
 //! Placing a stamp in a running world, as an imprint linked to it.
 
+use std::collections::HashMap;
+
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::PersistentId;
 
-use super::super::apply::{apply, prepare_at, Identity, LoadFailure};
+use super::super::apply::{apply, prepare_given, readings, Identity, LoadFailure};
+use super::super::component_registration::Kept;
 use super::super::scene_record::{ImprintRecord, SceneRecord};
+use super::super::session_only_read::SessionOnlyRead;
 use super::super::sheet::Sheet;
+use super::super::ties::Ties;
 use super::{expand, StampSource};
 use crate::ecs::World;
 
@@ -69,7 +74,13 @@ pub fn lay_stamp_at(
     // A created identity, as every entity the game brings into being has.
     let root = world.next_created_id();
     let expanded = expand(&one_imprint(root, stamp), stamps)?;
-    let prepared = prepare_at(world, &expanded, (root, entity))?;
+    let ties = Ties {
+        given: HashMap::from([(root, entity)]),
+        elsewhere: None,
+    };
+    let (catalog, hold) = readings(world, expanded.entities.len());
+    let refused = SessionOnlyRead::Refused;
+    let prepared = prepare_given(&catalog, hold, &expanded, Kept::Scene, ties, refused)?;
     let made = prepared.reserved();
     prepared.commit(world, Identity::Keep);
     world.count_created_ids();

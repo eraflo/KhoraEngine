@@ -27,10 +27,12 @@ use std::time::Duration;
 
 use khora_sdk::editor_ui::{EditorPanel, EditorState, UiTheme};
 use khora_sdk::khora_core::agent::gorna::protocol::{
-    BindingConstraint, DecidedBy, Envelope, Epoch, Offer, OfferRequest, Rejected, Report, Trigger,
-    Why,
+    Allocation, BindingConstraint, DecidedBy, Envelope, Epoch, Offer, OfferRequest, Rejected,
+    Report, Trigger, Why,
 };
-use khora_sdk::khora_core::agent::gorna::{Correction, DecisionView, DecisionWatch, Planning};
+use khora_sdk::khora_core::agent::gorna::{
+    Correction, DecisionView, DecisionWatch, EpochDecision, Planning,
+};
 use khora_sdk::khora_core::agent::{Agent, Place};
 use khora_sdk::khora_core::lane::cost::{Device, PerDevice};
 use khora_sdk::khora_core::platform::KeyCode;
@@ -174,118 +176,123 @@ fn theme() -> UiTheme {
 /// refused and corrected too — none of it is the probe's.
 fn decision() -> DecisionView {
     DecisionView {
-        epoch: Epoch(7),
-        trigger: Trigger::FrameGovernor,
-        target: ms(16_670),
-        why: Why {
-            by: DecidedBy::Exact,
-            trigger: Trigger::FrameGovernor,
-            binding: Some(BindingConstraint::Time(Device::Gpu)),
-            rejected: vec![
-                Rejected {
-                    agent: probe(),
-                    row: StrategyId::HighPerformance,
-                    over: BindingConstraint::Time(Device::Gpu),
-                },
-                Rejected {
-                    agent: other(),
-                    row: StrategyId::Balanced,
-                    over: BindingConstraint::Memory(Device::Cpu),
-                },
-                Rejected {
-                    agent: probe(),
-                    row: StrategyId::Custom(7),
-                    over: BindingConstraint::Ceiling(Device::Cpu),
-                },
+        decision: EpochDecision {
+            allocation: Allocation {
+                epoch: Epoch(7),
+                trigger: Trigger::FrameGovernor,
+                envelopes: vec![
+                    (
+                        other(),
+                        Envelope {
+                            time: PerDevice {
+                                cpu: ms(9_750),
+                                ..PerDevice::default()
+                            },
+                            memory: PerDevice::default(),
+                        },
+                    ),
+                    (
+                        probe(),
+                        Envelope {
+                            time: PerDevice {
+                                cpu: ms(4_250),
+                                gpu: ms(3_100),
+                                ..PerDevice::default()
+                            },
+                            memory: PerDevice {
+                                cpu: 64 * MIB,
+                                gpu: 192 * MIB,
+                                ..PerDevice::default()
+                            },
+                        },
+                    ),
+                ],
+                ..Allocation::default()
+            },
+            target: ms(16_670),
+            why: Why {
+                by: DecidedBy::Exact,
+                trigger: Trigger::FrameGovernor,
+                binding: Some(BindingConstraint::Time(Device::Gpu)),
+                rejected: vec![
+                    Rejected {
+                        agent: probe(),
+                        row: StrategyId::HighPerformance,
+                        over: BindingConstraint::Time(Device::Gpu),
+                    },
+                    Rejected {
+                        agent: other(),
+                        row: StrategyId::Balanced,
+                        over: BindingConstraint::Memory(Device::Cpu),
+                    },
+                    Rejected {
+                        agent: probe(),
+                        row: StrategyId::Custom(7),
+                        over: BindingConstraint::Ceiling(Device::Cpu),
+                    },
+                ],
+            },
+            planned: vec![
+                (other(), StrategyId::LowPower),
+                (probe(), StrategyId::Balanced),
             ],
-        },
-        envelopes: vec![
-            (
-                other(),
-                Envelope {
-                    time: PerDevice {
-                        cpu: ms(9_750),
-                        ..PerDevice::default()
+            corrections: vec![
+                (
+                    probe(),
+                    StrategyId::LowPower,
+                    Correction {
+                        factor: 0.91,
+                        spread: 0.04,
+                        runs: 48,
                     },
-                    memory: PerDevice::default(),
-                },
-            ),
-            (
-                probe(),
-                Envelope {
-                    time: PerDevice {
-                        cpu: ms(4_250),
-                        gpu: ms(3_100),
-                        ..PerDevice::default()
+                ),
+                (
+                    other(),
+                    StrategyId::Balanced,
+                    Correction {
+                        factor: 9.99,
+                        spread: 8.88,
+                        runs: 30,
                     },
-                    memory: PerDevice {
-                        cpu: 64 * MIB,
-                        gpu: 192 * MIB,
-                        ..PerDevice::default()
+                ),
+                (
+                    probe(),
+                    StrategyId::Balanced,
+                    Correction {
+                        factor: 2.47,
+                        spread: 0.19,
+                        runs: 120,
                     },
-                },
-            ),
-        ],
-        planned: vec![
-            (other(), StrategyId::LowPower),
-            (probe(), StrategyId::Balanced),
-        ],
-        corrections: vec![
-            (
-                probe(),
-                StrategyId::LowPower,
-                Correction {
-                    factor: 0.91,
-                    spread: 0.04,
-                    runs: 48,
-                },
-            ),
-            (
-                other(),
-                StrategyId::Balanced,
-                Correction {
-                    factor: 9.99,
-                    spread: 8.88,
-                    runs: 30,
-                },
-            ),
-            (
-                probe(),
-                StrategyId::Balanced,
-                Correction {
-                    factor: 2.47,
-                    spread: 0.19,
-                    runs: 120,
-                },
-            ),
-            (
-                probe(),
-                StrategyId::HighPerformance,
-                Correction {
-                    factor: 1.12,
-                    spread: 0.33,
-                    runs: 6,
-                },
-            ),
-            (
-                probe(),
-                StrategyId::Custom(7),
-                Correction {
-                    factor: 3.05,
-                    spread: 0.52,
-                    runs: 15,
-                },
-            ),
-        ],
-        planning: Planning {
-            margin: ms(850),
-            switch: vec![
-                (probe(), StrategyId::LowPower, ms(1_750)),
-                (probe(), StrategyId::Balanced, ms(660)),
-                (probe(), StrategyId::Custom(7), ms(2_200)),
-                (other(), StrategyId::LowPower, ms(5_550)),
+                ),
+                (
+                    probe(),
+                    StrategyId::HighPerformance,
+                    Correction {
+                        factor: 1.12,
+                        spread: 0.33,
+                        runs: 6,
+                    },
+                ),
+                (
+                    probe(),
+                    StrategyId::Custom(7),
+                    Correction {
+                        factor: 3.05,
+                        spread: 0.52,
+                        runs: 15,
+                    },
+                ),
             ],
-            ..Planning::default()
+            planning: Planning {
+                margin: ms(850),
+                switch: vec![
+                    (probe(), StrategyId::LowPower, ms(1_750)),
+                    (probe(), StrategyId::Balanced, ms(660)),
+                    (probe(), StrategyId::Custom(7), ms(2_200)),
+                    (other(), StrategyId::LowPower, ms(5_550)),
+                ],
+                ..Planning::default()
+            },
         },
         replayed: false,
     }
@@ -296,28 +303,33 @@ fn decision() -> DecisionView {
 /// no refusal, no correction.
 fn bare_decision() -> DecisionView {
     DecisionView {
-        epoch: Epoch(4),
-        trigger: Trigger::Refresh,
-        target: ms(16_670),
-        why: Why {
-            by: DecidedBy::Greedy,
-            trigger: Trigger::Refresh,
-            binding: None,
-            rejected: Vec::new(),
-        },
-        envelopes: vec![(
-            probe(),
-            Envelope {
-                time: PerDevice {
-                    cpu: ms(2_500),
-                    ..PerDevice::default()
-                },
-                memory: PerDevice::default(),
+        decision: EpochDecision {
+            allocation: Allocation {
+                epoch: Epoch(4),
+                trigger: Trigger::Refresh,
+                envelopes: vec![(
+                    probe(),
+                    Envelope {
+                        time: PerDevice {
+                            cpu: ms(2_500),
+                            ..PerDevice::default()
+                        },
+                        memory: PerDevice::default(),
+                    },
+                )],
+                ..Allocation::default()
             },
-        )],
-        planned: vec![(probe(), StrategyId::Balanced)],
-        corrections: Vec::new(),
-        planning: Planning::default(),
+            target: ms(16_670),
+            why: Why {
+                by: DecidedBy::Greedy,
+                trigger: Trigger::Refresh,
+                binding: None,
+                rejected: Vec::new(),
+            },
+            planned: vec![(probe(), StrategyId::Balanced)],
+            corrections: Vec::new(),
+            planning: Planning::default(),
+        },
         replayed: false,
     }
 }
@@ -773,7 +785,7 @@ fn the_decision_cards_sit_between_active_strategy_and_health() {
 #[test]
 fn a_planned_row_not_yet_running_is_shown_beside_the_running_one() {
     let mut view = decision();
-    view.planned = vec![(probe(), StrategyId::HighPerformance)];
+    view.decision.planned = vec![(probe(), StrategyId::HighPerformance)];
     let ui = shown(StrategyId::LowPower, view);
     let texts = inspector_texts(ui.calls(), WIDE);
     let theme = theme();
@@ -804,7 +816,7 @@ fn a_planned_row_not_yet_running_is_shown_beside_the_running_one() {
 #[test]
 fn an_agent_planned_no_row_says_it_kept_its_envelope() {
     let mut view = decision();
-    view.planned.retain(|(agent, _)| *agent != probe());
+    view.decision.planned.retain(|(agent, _)| *agent != probe());
     let ui = shown(StrategyId::LowPower, view);
     let texts = inspector_texts(ui.calls(), WIDE);
     let theme = theme();
@@ -936,9 +948,12 @@ fn the_inspector_teaches_when_no_decision_ran() {
 #[test]
 fn a_decision_that_did_not_lend_the_agent_says_so() {
     let mut view = decision();
-    view.epoch = Epoch(12);
-    view.envelopes.retain(|(agent, _)| *agent != probe());
-    view.planned.retain(|(agent, _)| *agent != probe());
+    view.decision.allocation.epoch = Epoch(12);
+    view.decision
+        .allocation
+        .envelopes
+        .retain(|(agent, _)| *agent != probe());
+    view.decision.planned.retain(|(agent, _)| *agent != probe());
     let ui = shown(StrategyId::Balanced, view);
     let texts = inspector_texts(ui.calls(), WIDE);
     let theme = theme();
@@ -1003,7 +1018,7 @@ fn absent_reasons_and_zero_amounts_are_not_shown() {
 #[test]
 fn memory_lent_under_a_mib_is_not_shown_as_zero() {
     let mut view = bare_decision();
-    view.envelopes[0].1.memory.gpu = 368;
+    view.decision.allocation.envelopes[0].1.memory.gpu = 368;
     let ui = shown(StrategyId::Balanced, view);
     let texts = inspector_texts(ui.calls(), WIDE);
     let all = listing(&texts);
@@ -1049,7 +1064,7 @@ fn the_learnt_card_says_when_no_row_was_measured() {
 #[test]
 fn a_row_never_measured_shows_a_dash_for_its_correction() {
     let mut view = decision();
-    for (agent, row, correction) in &mut view.corrections {
+    for (agent, row, correction) in &mut view.decision.corrections {
         if *agent == probe() && *row == StrategyId::Custom(7) {
             correction.runs = 0;
         }
@@ -1092,7 +1107,7 @@ fn a_row_never_measured_shows_a_dash_for_its_correction() {
 #[test]
 fn the_learnt_card_says_no_row_measured_when_no_correction_counts_a_run() {
     let mut view = decision();
-    for (agent, _, correction) in &mut view.corrections {
+    for (agent, _, correction) in &mut view.decision.corrections {
         if *agent == probe() {
             correction.runs = 0;
         }
@@ -1142,8 +1157,8 @@ fn every_trigger_decider_and_constraint_is_named_in_words() {
         (Trigger::Safety, "Safety"),
     ] {
         let mut view = bare_decision();
-        view.trigger = trigger;
-        view.why.trigger = trigger;
+        view.decision.allocation.trigger = trigger;
+        view.decision.why.trigger = trigger;
         let ui = shown(StrategyId::Balanced, view);
         let texts = inspector_texts(ui.calls(), WIDE);
         assert!(
@@ -1160,7 +1175,7 @@ fn every_trigger_decider_and_constraint_is_named_in_words() {
         (DecidedBy::Planner, "Planner"),
     ] {
         let mut view = bare_decision();
-        view.why.by = by;
+        view.decision.why.by = by;
         let ui = shown(StrategyId::Balanced, view);
         let texts = inspector_texts(ui.calls(), WIDE);
         assert!(
@@ -1203,8 +1218,8 @@ fn every_trigger_decider_and_constraint_is_named_in_words() {
         ),
     ] {
         let mut view = bare_decision();
-        view.why.binding = Some(binding);
-        view.why.rejected = vec![Rejected {
+        view.decision.why.binding = Some(binding);
+        view.decision.why.rejected = vec![Rejected {
             agent: probe(),
             row: StrategyId::HighPerformance,
             over: binding,
@@ -1594,8 +1609,15 @@ fn cards_that_shrink_stay_in_view_on_the_frame_they_shrink() {
     let _ = clipped_frame(&mut short, WIDE, SHORT, -10_000.0);
 
     let mut not_lent = decision();
-    not_lent.envelopes.retain(|(agent, _)| *agent != probe());
-    not_lent.planned.retain(|(agent, _)| *agent != probe());
+    not_lent
+        .decision
+        .allocation
+        .envelopes
+        .retain(|(agent, _)| *agent != probe());
+    not_lent
+        .decision
+        .planned
+        .retain(|(agent, _)| *agent != probe());
     watch.publish(not_lent);
 
     let shrunk = clipped_frame(&mut short, WIDE, SHORT, 0.0);
@@ -1624,8 +1646,8 @@ fn cards_that_shrink_stay_in_view_on_the_frame_they_shrink() {
 #[test]
 fn memory_lent_while_unknown_reads_not_limited() {
     let mut view = bare_decision();
-    view.envelopes[0].1.memory.cpu = 64 * MIB;
-    view.envelopes[0].1.memory.gpu = u64::MAX;
+    view.decision.allocation.envelopes[0].1.memory.cpu = 64 * MIB;
+    view.decision.allocation.envelopes[0].1.memory.gpu = u64::MAX;
     let ui = shown(StrategyId::Balanced, view);
     let texts = inspector_texts(ui.calls(), WIDE);
     let all = listing(&texts);

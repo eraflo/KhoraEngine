@@ -533,7 +533,7 @@ fn parts_hung_under_an_entity_of_the_level_keep_their_places_in_a_game_save() {
                 let read = read_save_file(&file).expect("reads");
                 let mut loaded = World::new();
                 compose(&level, &read, &library)
-                    .and_then(|record| prepare_game(&mut loaded, record))
+                    .and_then(|record| prepare_game(&mut loaded, &record))
                     .unwrap_or_else(|e| panic!("{name}: {e}"))
                     .commit(&mut loaded, Identity::Keep);
                 assert_eq!(child_ids(&loaded, shelf), expected, "{name}");
@@ -579,7 +579,7 @@ fn parts_hung_under_another_imprints_part_keep_their_places() {
             let game = capture_save(world, AssetUUID::new(), &level, &library).expect("saves");
             let mut loaded = World::new();
             compose(&level, &game, &library)
-                .and_then(|record| prepare_game(&mut loaded, record))
+                .and_then(|record| prepare_game(&mut loaded, &record))
                 .unwrap_or_else(|e| panic!("the game does not load: {e}"))
                 .commit(&mut loaded, Identity::Keep);
             assert_eq!(child_ids(&loaded, barrel), put, "a game save");

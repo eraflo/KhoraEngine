@@ -20,9 +20,9 @@ mod directives;
 mod file;
 mod hostile;
 mod lists;
-mod prepared_again;
 mod sections;
 mod settled;
+mod stale;
 mod zones;
 
 use std::collections::BTreeMap;
@@ -34,8 +34,8 @@ use khora_core::math::Vec3;
 use khora_core::scene::SceneFile;
 
 use super::{
-    capture_save, prepare_save_with, write_save_file, GameToOpen, GameZones, SaveFile,
-    SaveOpenError, SavedZone, SheetKey,
+    capture_save, prepare_save_with, write_save_file, GameToOpen, GameZones, SaveFile, SavedZone,
+    SceneLoadError, SheetKey,
 };
 use crate::ecs::{Name, Transform, World};
 use crate::scene::record::ReportEntry;
@@ -153,7 +153,7 @@ fn a_save() -> SaveFile {
 }
 
 /// What a game read back holds, to land.
-type Read = Result<(Prepared, Vec<ReportEntry>, GameZones), SaveOpenError>;
+type Read = Result<(Prepared, Vec<ReportEntry>, GameZones), SceneLoadError>;
 
 /// Prepares the load of `save` in `world`, over the house and the wood of [`trees`].
 fn prepare(world: &mut World, save: &SceneFile) -> Read {

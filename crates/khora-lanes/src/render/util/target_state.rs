@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What a scene pipeline takes from the target it draws into: the colour
+//! What a pipeline takes from the target it draws into: the colour
 //! format, the depth format and the samples, all from the target's key.
 
 use khora_core::lane::io::TargetKey;
@@ -34,19 +34,19 @@ pub(crate) fn scene_depth_state(
     key: TargetKey,
     blend: bool,
 ) -> Option<DepthStencilStateDescriptor> {
-    key.depth.map(|format| DepthStencilStateDescriptor {
-        format,
-        depth_write_enabled: !blend,
-        depth_compare: CompareFunction::Less,
-        stencil_front: StencilFaceState::default(),
-        stencil_back: StencilFaceState::default(),
-        stencil_read_mask: 0,
-        stencil_write_mask: 0,
-        bias: DepthBiasState::default(),
-    })
+    depth_state(key, CompareFunction::Less, !blend)
 }
 
-/// Returns the one colour target of a scene draw into a target of `key`, alpha
+/// Returns the depth test of a draw the scene's geometry occludes, into a target of
+/// `key`; `None` without depth.
+///
+/// `LessEqual`, never writing depth: a draw at the far plane passes wherever no
+/// geometry was drawn.
+pub(crate) fn occluded_depth_state(key: TargetKey) -> Option<DepthStencilStateDescriptor> {
+    depth_state(key, CompareFunction::LessEqual, false)
+}
+
+/// Returns the one colour target of a draw into a target of `key`, alpha
 /// blended when the draw blends.
 pub(crate) fn scene_color_targets(key: TargetKey, blend: bool) -> Vec<ColorTargetStateDescriptor> {
     vec![ColorTargetStateDescriptor {
@@ -63,4 +63,23 @@ pub(crate) fn scene_multisample(key: TargetKey) -> MultisampleStateDescriptor {
         mask: !0,
         alpha_to_coverage_enabled: false,
     }
+}
+
+/// Returns a depth test by `compare` into a target of `key`, without stencil nor bias;
+/// `None` without depth.
+fn depth_state(
+    key: TargetKey,
+    compare: CompareFunction,
+    write: bool,
+) -> Option<DepthStencilStateDescriptor> {
+    key.depth.map(|format| DepthStencilStateDescriptor {
+        format,
+        depth_write_enabled: write,
+        depth_compare: compare,
+        stencil_front: StencilFaceState::default(),
+        stencil_back: StencilFaceState::default(),
+        stencil_read_mask: 0,
+        stencil_write_mask: 0,
+        bias: DepthBiasState::default(),
+    })
 }

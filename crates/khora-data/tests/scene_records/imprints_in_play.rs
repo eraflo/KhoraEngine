@@ -408,7 +408,7 @@ impl InPlay {
     fn reopened(&self, save: &SaveRecord, library: &Library) -> World {
         let mut loaded = World::new();
         compose(&self.base, save, library)
-            .and_then(|record| prepare_game(&mut loaded, record))
+            .and_then(|record| prepare_game(&mut loaded, &record))
             .unwrap_or_else(|e| panic!("the game does not load: {e}"))
             .commit(&mut loaded, Identity::Keep);
         loaded

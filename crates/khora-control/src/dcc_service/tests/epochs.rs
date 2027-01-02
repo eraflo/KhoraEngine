@@ -16,7 +16,14 @@
 //! over budget, a stalled agent — never sooner than the epoch's minimum,
 //! except for `Safety`.
 
+use super::super::epochs::Epochs;
 use super::*;
+use std::collections::BTreeSet;
+
+/// The agents of these names, as the DCC tells its epochs who takes part.
+fn named(names: &[&'static str]) -> BTreeSet<AgentId> {
+    names.iter().map(|name| AgentId::new(name)).collect()
+}
 
 /// A DCC whose epochs may follow one another every tick, holding one
 /// protocol agent with a 2 ms floor.
@@ -427,26 +434,17 @@ fn a_stalled_agent_in_good_health_opens_no_epoch() {
     );
 }
 
-/// **An agent busy when an epoch opens does not reopen it.**
-///
-/// The set of agents does not change; one of them is running (its lock held) at
-/// the moment the epoch opens. The next tick reads every agent and finds the
-/// same set: no `AgentsChanged` is raised.
+/// **The same agents open no epoch**, however many ticks see them.
 #[test]
-fn an_agent_busy_when_an_epoch_opens_does_not_reopen_it() {
-    use super::super::epochs::Epochs;
-
-    let (renderer, _renderer_ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
-    let (audio, _audio_ear) = Speaker::with_ear("audio", Duration::from_millis(1));
-    let agents = vec![renderer, Arc::clone(&audio)];
+fn the_same_agents_do_not_reopen_an_epoch() {
+    let agents = named(&["renderer", "audio"]);
     let mut tracker = Epochs::default();
+    tracker.observe(&agents);
+    tracker.opened(&agents);
 
-    tracker.observe(&agents);
-    {
-        let _running = audio.lock().expect("the agent lock");
-        tracker.opened(&agents);
+    for _ in 0..3 {
+        tracker.observe(&named(&["audio", "renderer"]));
     }
-    tracker.observe(&agents);
 
     assert_eq!(tracker.due(0), None, "the same agents, no new epoch");
 }
@@ -478,38 +476,16 @@ fn a_family_switched_off_during_a_replay_opens_an_epoch_after_it() {
     assert!(opened, "the switch opened its epoch: {live:?}");
 }
 
-/// **An agent replaced by another opens an epoch**, even when the newcomer's
-/// lock sits at the address the removed agent's had.
+/// **An agent in another's place opens an epoch**, though as many take part.
 #[test]
-fn an_agent_replaced_by_another_opens_an_epoch() {
-    use super::super::epochs::Epochs;
-
-    let address = |agent: &Arc<Mutex<dyn Agent>>| Arc::as_ptr(agent) as *const () as usize;
+fn an_agent_in_anothers_place_opens_an_epoch() {
     let mut tracker = Epochs::default();
-    let (renderer, renderer_ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
-    let freed = address(&renderer);
-    tracker.observe(std::slice::from_ref(&renderer));
-    tracker.opened(std::slice::from_ref(&renderer));
-    drop(renderer);
-    drop(renderer_ear);
+    tracker.observe(&named(&["renderer"]));
+    tracker.opened(&named(&["renderer"]));
 
-    // Allocate until a new agent's lock lands where the removed one's was.
-    let mut elsewhere = Vec::new();
-    let audio = loop {
-        let (audio, ear) = Speaker::with_ear("audio", Duration::from_millis(1));
-        if address(&audio) == freed || elsewhere.len() >= 4096 {
-            break audio;
-        }
-        elsewhere.push((audio, ear));
-    };
-    let reused = address(&audio) == freed;
-    tracker.observe(std::slice::from_ref(&audio));
+    tracker.observe(&named(&["audio"]));
 
-    assert_eq!(
-        tracker.due(0),
-        Some(Trigger::AgentsChanged),
-        "address reused: {reused}"
-    );
+    assert_eq!(tracker.due(0), Some(Trigger::AgentsChanged));
 }
 
 /// **An agent a replay did not name is lent an envelope after it.**
@@ -551,10 +527,7 @@ fn an_agent_the_replay_did_not_name_is_lent_an_envelope_after_it() {
 /// epoch, then three replayed ones.)
 #[test]
 fn a_stall_on_a_replayed_epoch_still_being_lent_is_not_dropped() {
-    use super::super::epochs::Epochs;
-
-    let (renderer, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
-    let agents = [renderer];
+    let agents = named(&["renderer"]);
     let mut tracker = Epochs::default();
     tracker.observe(&agents);
     tracker.opened(&agents);
@@ -834,7 +807,7 @@ fn a_quiet_engine_refreshes_after_the_period() {
     assert!(refreshed, "{:?}", triggers(&recorded));
     let initial = &recorded[0];
     let refresh = (recorded.iter())
-        .find(|record| record.allocation.trigger == Trigger::Refresh)
+        .find(|record| record.decision.allocation.trigger == Trigger::Refresh)
         .expect("the Refresh epoch");
     assert!(
         refresh.at - initial.at >= Duration::from_millis(180),
@@ -867,7 +840,7 @@ fn a_round_opened_by_another_trigger_restarts_the_period() {
     assert!(refreshed, "{:?}", triggers(&recorded));
     let at = |trigger| {
         (recorded.iter())
-            .find(|record| record.allocation.trigger == trigger)
+            .find(|record| record.decision.allocation.trigger == trigger)
             .map(|record| record.at)
             .expect("the epoch")
     };
@@ -915,10 +888,7 @@ fn an_allocation_not_yet_lent_holds_the_refresh() {
 /// back, its trigger withdrawn: the overruns still open their epoch.
 #[test]
 fn a_withdrawn_trigger_leaves_the_one_raised_behind_it() {
-    use super::super::epochs::Epochs;
-
-    let (renderer, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
-    let agents = [renderer];
+    let agents = named(&["renderer"]);
     let mut tracker = Epochs::default();
     tracker.observe(&agents);
     tracker.opened(&agents);
@@ -933,10 +903,7 @@ fn a_withdrawn_trigger_leaves_the_one_raised_behind_it() {
 /// **A withdrawn trigger with none behind it leaves nothing waiting.**
 #[test]
 fn a_withdrawn_trigger_alone_leaves_nothing_waiting() {
-    use super::super::epochs::Epochs;
-
-    let (renderer, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
-    let agents = [renderer];
+    let agents = named(&["renderer"]);
     let mut tracker = Epochs::default();
     tracker.observe(&agents);
     tracker.opened(&agents);
@@ -953,10 +920,7 @@ fn a_withdrawn_trigger_alone_leaves_nothing_waiting() {
 /// period passing meanwhile does not rename it.
 #[test]
 fn no_refresh_while_a_trigger_waits() {
-    use super::super::epochs::Epochs;
-
-    let (renderer, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
-    let agents = [renderer];
+    let agents = named(&["renderer"]);
     let mut tracker = Epochs::default();
     tracker.observe(&agents);
     tracker.opened(&agents);
@@ -979,10 +943,7 @@ fn no_refresh_while_a_trigger_waits() {
 /// **A refresh period of zero never refreshes.**
 #[test]
 fn a_refresh_period_of_zero_never_refreshes() {
-    use super::super::epochs::Epochs;
-
-    let (renderer, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
-    let agents = [renderer];
+    let agents = named(&["renderer"]);
     let mut tracker = Epochs::default();
     tracker.observe(&agents);
     tracker.opened(&agents);
@@ -997,10 +958,7 @@ fn a_refresh_period_of_zero_never_refreshes() {
 /// **A quiet epoch refreshes once its period has passed, not before.**
 #[test]
 fn a_quiet_epoch_refreshes_once_its_period_has_passed() {
-    use super::super::epochs::Epochs;
-
-    let (renderer, _ear) = Speaker::with_ear("renderer", Duration::from_millis(2));
-    let agents = [renderer];
+    let agents = named(&["renderer"]);
     let mut tracker = Epochs::default();
     tracker.observe(&agents);
     tracker.opened(&agents);
@@ -1019,6 +977,6 @@ fn a_quiet_epoch_refreshes_once_its_period_has_passed() {
 /// The trigger of each journaled epoch, in order.
 fn triggers(recorded: &[EpochRecord]) -> Vec<Trigger> {
     (recorded.iter())
-        .map(|record| record.allocation.trigger)
+        .map(|record| record.decision.allocation.trigger)
         .collect()
 }

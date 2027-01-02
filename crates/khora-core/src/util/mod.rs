@@ -20,4 +20,5 @@
 
 pub mod any_map;
 pub mod bitflags;
+pub mod panics;
 pub mod stopwatch;

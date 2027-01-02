@@ -16,12 +16,15 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::present::present;
 use super::protocol::Trigger;
 use super::{AgentId, StrategyId};
 use crate::lane::cost::Device;
 
 /// Why the DCC decided an allocation as it did, and the upgrades it refused.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// The default is the floors, for the first round, nothing binding or rejected.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Why {
     /// What decided the rows the allocation plans.
     pub by: DecidedBy,
@@ -32,21 +35,10 @@ pub struct Why {
     ///
     /// `None` when every agent reached its best allowed row, or the round
     /// opened as `Trigger::Safety`.
+    #[serde(deserialize_with = "present")]
     pub binding: Option<BindingConstraint>,
     /// The upgrades found not to fit, each with the constraint it broke.
     pub rejected: Vec<Rejected>,
-}
-
-impl Default for Why {
-    /// Decided by the floors, the first round, nothing binding or rejected.
-    fn default() -> Self {
-        Self {
-            by: DecidedBy::Floors,
-            trigger: Trigger::Initial,
-            binding: None,
-            rejected: Vec::new(),
-        }
-    }
 }
 
 /// What decided an allocation's rows.

@@ -52,7 +52,7 @@ impl Checker {
         if let Some(engine) = engine {
             let name = crate::native::operators::binary_operator(
                 &operand_name(left),
-                operator_text(op),
+                op.symbol(),
                 &operand_name(right),
             );
             return self.engine_operator(name, engine, span);
@@ -66,7 +66,7 @@ impl Checker {
         self.error(
             format!(
                 "`{}` cannot be applied to `{}` and `{}`",
-                operator_text(op),
+                op.symbol(),
                 left.name(),
                 right.name()
             ),
@@ -181,14 +181,14 @@ impl Checker {
                 format!(
                     "`{}` does not define `{}` for `{}`",
                     name,
-                    operator_text(op),
+                    op.symbol(),
                     right.name()
                 ),
                 span,
                 format!(
                     "declare it: `static {} operator {}({} a, {} b)`",
                     name,
-                    operator_text(op),
+                    op.symbol(),
                     name,
                     right.name()
                 ),
@@ -206,25 +206,5 @@ fn operand_name(ty: &Ty) -> String {
         Ty::Engine(name) => (*name).to_owned(),
         Ty::Int | Ty::Float => "float".to_owned(),
         other => other.name(),
-    }
-}
-
-/// Returns how an operator is spelled, for messages.
-pub(super) fn operator_text(op: BinaryOp) -> &'static str {
-    match op {
-        BinaryOp::Add => "+",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Div => "/",
-        BinaryOp::Rem => "%",
-        BinaryOp::Eq => "==",
-        BinaryOp::NotEq => "!=",
-        BinaryOp::Less => "<",
-        BinaryOp::LessEq => "<=",
-        BinaryOp::Greater => ">",
-        BinaryOp::GreaterEq => ">=",
-        BinaryOp::And => "&&",
-        BinaryOp::Or => "||",
-        BinaryOp::Coalesce => "??",
     }
 }

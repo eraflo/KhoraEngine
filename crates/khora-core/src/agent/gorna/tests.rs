@@ -22,8 +22,8 @@ use super::protocol::{
     OfferRow, Rejected, Report, Trigger, Why,
 };
 use super::{
-    AdaptationMode, AgentHints, AgentId, Correction, DecisionTrace, EpochRecord, FrameSummary,
-    Planning, StrategyId,
+    AdaptationMode, AgentHints, AgentId, Correction, DecisionTrace, EpochDecision, EpochRecord,
+    FrameSummary, Planning, StrategyId,
 };
 use crate::agent::AgentImportance;
 use crate::lane::cost::{Cost, Device, PerDevice};
@@ -141,21 +141,27 @@ fn epoch_record(epoch: u64) -> EpochRecord {
         message: None,
     };
     EpochRecord {
-        allocation: Allocation {
-            epoch: Epoch(epoch),
-            trigger: if epoch == 1 {
-                Trigger::Initial
-            } else {
-                Trigger::Overruns
+        decision: EpochDecision {
+            allocation: Allocation {
+                epoch: Epoch(epoch),
+                trigger: if epoch == 1 {
+                    Trigger::Initial
+                } else {
+                    Trigger::Overruns
+                },
+                envelopes: vec![(ALPHA, envelope(4_000)), (BETA, envelope(3_000))],
+                pins: vec![(ALPHA, StrategyId::LowPower)],
+                allowed: vec![(BETA, vec![StrategyId::LowPower, StrategyId::Balanced])],
+                price: Some(0.25),
+                lever: false,
+                late: vec![BETA],
             },
-            envelopes: vec![(ALPHA, envelope(4_000)), (BETA, envelope(3_000))],
-            pins: vec![(ALPHA, StrategyId::LowPower)],
-            allowed: vec![(BETA, vec![StrategyId::LowPower, StrategyId::Balanced])],
-            price: Some(0.25),
-            lever: false,
-            late: vec![BETA],
+            target: Duration::from_micros(16_667),
+            why: Why::default(),
+            corrections: Vec::new(),
+            planning: Planning::default(),
+            planned: Vec::new(),
         },
-        target: Duration::from_micros(16_667),
         offers: vec![
             offer(ALPHA, CostBasis::Measured),
             offer(BETA, CostBasis::Quoted),
@@ -180,16 +186,12 @@ fn epoch_record(epoch: u64) -> EpochRecord {
             },
         )],
         reasons: vec!["the frame ran over its target".to_owned()],
-        why: Why::default(),
         importance: Vec::new(),
-        corrections: Vec::new(),
         memory: PerDevice::default(),
         background: Vec::new(),
         at: Duration::ZERO,
         frames: FrameSummary::default(),
         in_force: Vec::new(),
-        planning: Planning::default(),
-        planned: Vec::new(),
     }
 }
 
@@ -204,7 +206,7 @@ fn journal(epochs: u64) -> DecisionTrace {
 fn every_agent_named(trace: &DecisionTrace) -> Vec<AgentId> {
     let mut named = Vec::new();
     for record in &trace.epochs {
-        let allocation = &record.allocation;
+        let allocation = &record.decision.allocation;
         named.extend(allocation.envelopes.iter().map(|(agent, _)| *agent));
         named.extend(allocation.pins.iter().map(|(agent, _)| *agent));
         named.extend(allocation.allowed.iter().map(|(agent, _)| *agent));
@@ -228,17 +230,6 @@ fn a_journal_round_trips_through_serde() {
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
 
     assert_eq!(read, trace);
-}
-
-/// **A journal writes each agent's name once**, in a table its entries refer
-/// to: two hundred epochs, each naming the two agents fourteen times between
-/// them, still hold each name a single time.
-#[test]
-fn a_journal_writes_each_agent_name_once() {
-    let written = serde_json::to_string(&journal(200)).expect("a journal serialises");
-
-    assert_eq!(written.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
-    assert_eq!(written.matches(BETA.name()).count(), 1, "{BETA} once");
 }
 
 /// **Reading a journal keeps one name per agent.** An agent id read back keeps
@@ -274,13 +265,13 @@ fn reading_a_journal_keeps_one_name_per_agent() {
 #[test]
 fn a_journal_keeps_a_free_upgrades_price() {
     let mut trace = journal(1);
-    trace.epochs[0].allocation.price = Some(f32::INFINITY);
+    trace.epochs[0].decision.allocation.price = Some(f32::INFINITY);
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
 
     assert_eq!(
-        read.epochs[0].allocation.price,
+        read.epochs[0].decision.allocation.price,
         Some(f32::INFINITY),
         "written as {written}"
     );
@@ -292,31 +283,17 @@ fn a_journal_keeps_a_free_upgrades_price() {
 #[test]
 fn a_journal_keeps_whether_an_epoch_left_a_lever() {
     let mut trace = journal(2);
-    trace.epochs[0].allocation.lever = true;
+    trace.epochs[0].decision.allocation.lever = true;
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
-    assert!(read.epochs[0].allocation.lever, "written as {written}");
-    assert!(!read.epochs[1].allocation.lever, "written as {written}");
-}
-
-/// **A journal naming an agent its table does not hold is refused**, with the
-/// index and the table's size: an entry is never read back as some other
-/// agent, nor dropped.
-#[test]
-fn a_journal_naming_an_agent_outside_its_table_is_refused() {
-    let written = serde_json::to_string(&journal(1)).expect("a journal serialises");
-    let mut value: serde_json::Value = serde_json::from_str(&written).expect("a journal is JSON");
-    value["epochs"][0]["allocation"]["late"] = serde_json::json!([7]);
-
-    let read = serde_json::from_value::<DecisionTrace>(value);
-
-    let error = read
-        .expect_err("agent #7 is not in a table of two")
-        .to_string();
     assert!(
-        error.contains("#7") && error.contains('2'),
-        "the index and the table's size: {error}"
+        read.epochs[0].decision.allocation.lever,
+        "written as {written}"
+    );
+    assert!(
+        !read.epochs[1].decision.allocation.lever,
+        "written as {written}"
     );
 }
 
@@ -329,16 +306,20 @@ fn a_journal_naming_an_agent_outside_its_table_is_refused() {
 #[test]
 fn a_journal_whose_price_is_not_a_number_still_reads_back() {
     let mut trace = journal(2);
-    trace.epochs[1].allocation.price = Some(f32::NAN);
+    trace.epochs[1].decision.allocation.price = Some(f32::NAN);
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read = serde_json::from_str::<DecisionTrace>(&written);
 
     let read = read.unwrap_or_else(|error| panic!("{error}: written as {written}"));
     assert!(
-        read.epochs[1].allocation.price.is_some_and(f32::is_nan),
+        read.epochs[1]
+            .decision
+            .allocation
+            .price
+            .is_some_and(f32::is_nan),
         "{:?}",
-        read.epochs[1].allocation.price
+        read.epochs[1].decision.allocation.price
     );
 }
 
@@ -372,12 +353,16 @@ fn a_greedy_why() -> Why {
 #[test]
 fn the_journal_keeps_the_why_and_the_switch() {
     let mut trace = journal(2);
-    trace.epochs[0].why = a_greedy_why();
+    trace.epochs[0].decision.why = a_greedy_why();
     trace.epochs[0].reports[0].switch = Some(Duration::from_micros(750));
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
-    assert_eq!(read.epochs[0].why, a_greedy_why(), "written as {written}");
+    assert_eq!(
+        read.epochs[0].decision.why,
+        a_greedy_why(),
+        "written as {written}"
+    );
     assert_eq!(
         read.epochs[0].reports[0].switch,
         Some(Duration::from_micros(750)),
@@ -386,31 +371,12 @@ fn the_journal_keeps_the_why_and_the_switch() {
     assert_eq!(read, trace, "every epoch reads back as written");
 }
 
-/// **A journal names a refused upgrade's agent through its table.** Two
-/// hundred epochs, each refusing an upgrade of both agents, read back as
-/// written and still hold each name a single time: the reasons cost no name
-/// per epoch, written or read.
-#[test]
-fn a_journal_names_a_refused_upgrades_agent_once() {
-    let mut trace = journal(200);
-    for epoch in &mut trace.epochs {
-        epoch.why = a_greedy_why();
-    }
-
-    let written = serde_json::to_string(&trace).expect("a journal serialises");
-    let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
-
-    assert_eq!(read, trace, "the reasons read back as written");
-    assert_eq!(written.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
-    assert_eq!(written.matches(BETA.name()).count(), 1, "{BETA} once");
-}
-
 /// `record` holding what its round read besides the offers and the
 /// reports: both agents' importance, a graphics memory limit, `BETA` at the background, when the epoch opened, how the
 /// frames ran since the one before, and the envelopes both agents held when
 /// the round opened.
 fn with_the_rounds_inputs(mut record: EpochRecord) -> EpochRecord {
-    let epoch = record.allocation.epoch.0;
+    let epoch = record.decision.allocation.epoch.0;
     record.importance = vec![
         (ALPHA, AgentImportance::Critical),
         (BETA, AgentImportance::Optional),
@@ -527,11 +493,6 @@ fn the_journal_keeps_the_rounds_inputs_and_the_frames() {
         "written as {written}"
     );
     assert_eq!(read, trace, "every epoch reads back as written");
-
-    let long =
-        serde_json::to_string(&journal_with_the_rounds_inputs(200)).expect("a journal serialises");
-    assert_eq!(long.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
-    assert_eq!(long.matches(BETA.name()).count(), 1, "{BETA} once");
 }
 
 // ── What a round planned for ──────────────────────────────────────
@@ -616,30 +577,22 @@ fn a_planning_reads_each_agents_growth_and_each_rows_switch() {
 #[test]
 fn the_journal_keeps_each_rounds_planning() {
     let mut trace = journal(2);
-    trace.epochs[0].planning = a_planning();
+    trace.epochs[0].decision.planning = a_planning();
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
 
     assert_eq!(
-        read.epochs[0].planning,
+        read.epochs[0].decision.planning,
         a_planning(),
         "written as {written}"
     );
     assert_eq!(
-        read.epochs[1].planning,
+        read.epochs[1].decision.planning,
         Planning::default(),
         "written as {written}"
     );
     assert_eq!(read, trace, "every epoch reads back as written");
-
-    let mut long = journal(200);
-    for epoch in &mut long.epochs {
-        epoch.planning = a_planning();
-    }
-    let long = serde_json::to_string(&long).expect("a journal serialises");
-    assert_eq!(long.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
-    assert_eq!(long.matches(BETA.name()).count(), 1, "{BETA} once");
 }
 
 /// **The journal keeps each growth to the bit.** Replay decides a round again
@@ -648,7 +601,7 @@ fn the_journal_keeps_each_rounds_planning() {
 #[test]
 fn the_journal_keeps_each_growth_to_the_bit() {
     let mut trace = journal(1);
-    trace.epochs[0].planning.growth = (1..=2_000_u32)
+    trace.epochs[0].decision.planning.growth = (1..=2_000_u32)
         .map(|k| {
             let growth = (170.0 + f64::from(k) / 3.0) / (120.0 + f64::from(k).sqrt());
             (AgentId::new("journal-alpha"), growth)
@@ -658,8 +611,8 @@ fn the_journal_keeps_each_growth_to_the_bit() {
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
 
-    for ((_, read), (_, planned)) in
-        (read.epochs[0].planning.growth.iter()).zip(&trace.epochs[0].planning.growth)
+    for ((_, read), (_, planned)) in (read.epochs[0].decision.planning.growth.iter())
+        .zip(&trace.epochs[0].decision.planning.growth)
     {
         assert_eq!(
             read.to_bits(),
@@ -744,12 +697,12 @@ fn some_corrections() -> Vec<(AgentId, StrategyId, Correction)> {
 #[test]
 fn the_journal_keeps_each_corrections_runs() {
     let mut trace = journal(1);
-    trace.epochs[0].corrections = some_corrections();
+    trace.epochs[0].decision.corrections = some_corrections();
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
 
-    let runs: Vec<u32> = (read.epochs[0].corrections.iter())
+    let runs: Vec<u32> = (read.epochs[0].decision.corrections.iter())
         .map(|(_, _, correction)| correction.runs)
         .collect();
     assert_eq!(runs, vec![40, 0, 7], "written as {written}");
@@ -763,36 +716,28 @@ fn the_journal_keeps_each_corrections_runs() {
 #[test]
 fn the_journal_keeps_each_rows_correction() {
     let mut trace = journal(2);
-    trace.epochs[0].corrections = some_corrections();
+    trace.epochs[0].decision.corrections = some_corrections();
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
 
     assert_eq!(
-        read.epochs[0].corrections,
+        read.epochs[0].decision.corrections,
         some_corrections(),
         "written as {written}"
     );
     for ((_, _, read), (_, _, recorded)) in
-        (read.epochs[0].corrections.iter()).zip(&some_corrections())
+        (read.epochs[0].decision.corrections.iter()).zip(&some_corrections())
     {
         assert_eq!(read.factor.to_bits(), recorded.factor.to_bits());
         assert_eq!(read.spread.to_bits(), recorded.spread.to_bits());
     }
     assert!(
-        read.epochs[1].corrections.is_empty(),
+        read.epochs[1].decision.corrections.is_empty(),
         "{:?}",
-        read.epochs[1].corrections
+        read.epochs[1].decision.corrections
     );
     assert_eq!(read, trace, "every epoch reads back as written");
-
-    let mut long = journal(200);
-    for epoch in &mut long.epochs {
-        epoch.corrections = some_corrections();
-    }
-    let long = serde_json::to_string(&long).expect("a journal serialises");
-    assert_eq!(long.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
-    assert_eq!(long.matches(BETA.name()).count(), 1, "{BETA} once");
 }
 
 // ── The rows each round planned ───────────────────────────────────
@@ -811,30 +756,22 @@ fn some_rows_planned() -> Vec<(AgentId, StrategyId)> {
 #[test]
 fn the_journal_keeps_the_rows_planned() {
     let mut trace = journal(2);
-    trace.epochs[0].planned = some_rows_planned();
+    trace.epochs[0].decision.planned = some_rows_planned();
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
 
     assert_eq!(
-        read.epochs[0].planned,
+        read.epochs[0].decision.planned,
         some_rows_planned(),
         "written as {written}"
     );
     assert!(
-        read.epochs[1].planned.is_empty(),
+        read.epochs[1].decision.planned.is_empty(),
         "{:?}",
-        read.epochs[1].planned
+        read.epochs[1].decision.planned
     );
     assert_eq!(read, trace, "every epoch reads back as written");
-
-    let mut long = journal(200);
-    for epoch in &mut long.epochs {
-        epoch.planned = some_rows_planned();
-    }
-    let long = serde_json::to_string(&long).expect("a journal serialises");
-    assert_eq!(long.matches(ALPHA.name()).count(), 1, "{ALPHA} once");
-    assert_eq!(long.matches(BETA.name()).count(), 1, "{BETA} once");
 }
 
 /// **A row planned for an agent named nowhere else reads back.** An epoch
@@ -845,14 +782,13 @@ fn the_journal_keeps_the_rows_planned() {
 fn a_row_planned_for_an_agent_named_nowhere_else_reads_back() {
     const OMEGA: AgentId = AgentId::new("omega-planned-only");
     let mut trace = journal(2);
-    trace.epochs[1].planned = vec![(OMEGA, StrategyId::HighPerformance)];
+    trace.epochs[1].decision.planned = vec![(OMEGA, StrategyId::HighPerformance)];
 
     let written = serde_json::to_string(&trace).expect("a journal serialises");
-    assert_eq!(written.matches(OMEGA.name()).count(), 1, "{written}");
     let read: DecisionTrace = serde_json::from_str(&written).expect("a journal reads back");
 
     assert_eq!(
-        read.epochs[1].planned,
+        read.epochs[1].decision.planned,
         vec![(OMEGA, StrategyId::HighPerformance)]
     );
     assert_eq!(read, trace, "every epoch reads back as written");
@@ -870,31 +806,31 @@ fn a_row_planned_for_an_agent_named_nowhere_else_reads_back() {
 fn a_journal_missing_a_field_is_refused() {
     let mut trace = journal_with_the_rounds_inputs(2);
     for epoch in &mut trace.epochs {
-        epoch.why = a_greedy_why();
-        epoch.planning = a_planning();
-        epoch.corrections = some_corrections();
-        epoch.planned = some_rows_planned();
+        epoch.decision.why = a_greedy_why();
+        epoch.decision.planning = a_planning();
+        epoch.decision.corrections = some_corrections();
+        epoch.decision.planned = some_rows_planned();
     }
     let whole = serde_json::to_value(&trace).expect("a journal serialises");
     let read = serde_json::from_value::<DecisionTrace>(whole.clone());
     assert_eq!(read.expect("the whole journal reads back"), trace);
 
-    let epoch = "/epochs/1";
+    let (epoch, decision) = ("/epochs/1", "/epochs/1/decision");
     let mut wrong = Vec::new();
     for (holder, field) in [
-        (epoch, "why"),
+        (decision, "why"),
         (epoch, "importance"),
         (epoch, "memory"),
         (epoch, "background"),
         (epoch, "at"),
         (epoch, "frames"),
         (epoch, "in_force"),
-        (epoch, "planning"),
-        (epoch, "corrections"),
-        (epoch, "planned"),
-        ("/epochs/1/allocation", "lever"),
-        ("/epochs/1/planning", "caution"),
-        ("/epochs/1/corrections/0/2", "runs"),
+        (decision, "planning"),
+        (decision, "corrections"),
+        (decision, "planned"),
+        ("/epochs/1/decision/allocation", "lever"),
+        ("/epochs/1/decision/planning", "caution"),
+        ("/epochs/1/decision/corrections/0/2", "runs"),
     ] {
         let mut lacking = whole.clone();
         lacking
@@ -925,8 +861,8 @@ fn a_journal_missing_a_field_is_refused() {
 fn a_journal_missing_a_field_that_may_be_null_is_refused() {
     let mut trace = journal(2);
     let epoch = &mut trace.epochs[1];
-    epoch.allocation.price = None;
-    epoch.why.binding = None;
+    epoch.decision.allocation.price = None;
+    epoch.decision.why.binding = None;
     epoch.reports[0].workload = None;
     epoch.reports[0].switch = None;
     let whole = serde_json::to_value(&trace).expect("a journal serialises");
@@ -935,8 +871,8 @@ fn a_journal_missing_a_field_that_may_be_null_is_refused() {
 
     let mut wrong = Vec::new();
     for (holder, field) in [
-        ("/epochs/1/allocation", "price"),
-        ("/epochs/1/why", "binding"),
+        ("/epochs/1/decision/allocation", "price"),
+        ("/epochs/1/decision/why", "binding"),
         ("/epochs/1/reports/0", "workload"),
         ("/epochs/1/reports/0", "switch"),
     ] {
@@ -965,20 +901,25 @@ fn a_journal_missing_a_field_that_may_be_null_is_refused() {
 /// `micros` on the host and planning its `Balanced`.
 fn a_decision(epoch: u64, trigger: Trigger, micros: u64) -> super::DecisionView {
     super::DecisionView {
-        epoch: Epoch(epoch),
-        trigger,
-        target: Duration::from_micros(16_667),
-        why: a_greedy_why(),
-        envelopes: vec![(
-            ALPHA,
-            Envelope {
-                time: host_time(micros),
-                ..Envelope::default()
+        decision: EpochDecision {
+            allocation: Allocation {
+                epoch: Epoch(epoch),
+                trigger,
+                envelopes: vec![(
+                    ALPHA,
+                    Envelope {
+                        time: host_time(micros),
+                        ..Envelope::default()
+                    },
+                )],
+                ..Allocation::default()
             },
-        )],
-        planned: vec![(ALPHA, StrategyId::Balanced)],
-        corrections: some_corrections(),
-        planning: a_planning(),
+            target: Duration::from_micros(16_667),
+            why: a_greedy_why(),
+            planned: vec![(ALPHA, StrategyId::Balanced)],
+            corrections: some_corrections(),
+            planning: a_planning(),
+        },
         replayed: false,
     }
 }

@@ -16,12 +16,15 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
+use super::present::present;
 use super::protocol::Epoch;
 use super::{AgentId, StrategyId};
 use crate::lane::cost::PerDevice;
 
 /// What an agent ran on its last frame.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Report {
     /// The reporting agent.
     pub agent: AgentId,
@@ -44,12 +47,15 @@ pub struct Report {
     ///
     /// The DCC's cost book learns each row's measured time against it. `None`
     /// when the run priced nothing: nothing is learnt from it.
+    #[serde(deserialize_with = "present")]
     pub workload: Option<f64>,
     /// How long preparing the layer took: what a switch of row costs.
     ///
     /// Set on the first run after the layer was swapped in; `None` otherwise.
+    #[serde(deserialize_with = "present")]
     pub switch: Option<Duration>,
     /// What the run had to say — its lane's message, a refused input, a
-    /// failure; `None` when it said nothing.
+    /// failure; `None` when it said nothing. A journal leaves it out.
+    #[serde(skip)]
     pub message: Option<String>,
 }

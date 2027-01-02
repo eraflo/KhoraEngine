@@ -311,12 +311,12 @@ fn only_a_committed_load_registers_its_declarations() {
     let record = capture_world(&src.world).expect("captures");
     let mut world = open_world();
 
-    let prepared = prepare(&mut world, record.clone()).expect("the record is read");
+    let prepared = prepare(&mut world, &record).expect("the record is read");
     assert_untouched(&world, "prepared, not committed");
     prepared.abandon(&mut world);
     assert_untouched(&world, "abandoned");
 
-    prepare(&mut world, record.clone())
+    prepare(&mut world, &record)
         .expect("the record is read again")
         .commit(&mut world, Identity::Keep);
     assert_eq!(
@@ -378,9 +378,9 @@ fn scene_declaring(fields: Vec<khora_data::ecs::PackedField>, value: ScriptValue
 }
 
 /// Two loads prepared into a world that declares nothing, from files that
-/// declare `Health` differently, then both committed: the first registers
-/// its declaration; the second's rows must still land in the fields they
-/// were read for — by name — not in whatever field now holds their slot.
+/// declare `Health` differently: the first registers its declaration, so the
+/// second adds nothing; prepared again, its rows land in the fields they
+/// were saved in — by name — not in whatever field now holds their slot.
 #[test]
 fn a_load_committed_after_another_registered_its_component_keeps_its_fields() {
     let first = scene_declaring(
@@ -405,9 +405,12 @@ fn a_load_committed_after_another_registered_its_component_keeps_its_fields() {
         ]),
     );
     let mut world = World::new();
-    let one = prepare(&mut world, first.clone()).expect("the first file is read");
-    let two = prepare(&mut world, second.clone()).expect("the second file is read");
+    let one = prepare(&mut world, &first).expect("the first file is read");
+    let two = prepare(&mut world, &second).expect("the second file is read");
     one.commit(&mut world, Identity::Fresh);
+    let refused = two.commit(&mut world, Identity::Fresh);
+    assert_eq!(refused.entities, []);
+    let two = prepare(&mut world, &second).expect("read again");
     let applied = two.commit(&mut world, Identity::Fresh);
     let (_, entity) = applied.entities[0];
     assert_eq!(

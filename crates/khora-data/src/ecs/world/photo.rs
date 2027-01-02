@@ -15,9 +15,6 @@
 //! A photo of a world: what it held at one moment, shared with it until it writes.
 
 use std::ops::Deref;
-use std::sync::{Arc, Mutex};
-
-use khora_core::ecs::EntityReserver;
 
 use super::World;
 use crate::ecs::storage::StorageManager;
@@ -52,21 +49,13 @@ impl World {
 
     /// Returns a world as this one is now, its rows those of `storage`; no sheet is laid on it.
     fn as_now(&self, storage: StorageManager) -> World {
-        World {
-            entities: self.entities.clone(),
-            storage,
-            domain_epochs: self.domain_epochs,
-            identity: self.identity.photo(),
-            nowhere: self.nowhere,
-            // Its own: what is reserved in one of the two is not in the other.
-            reserver: Arc::new(EntityReserver::new()),
-            instance_id: super::next_instance_id(),
-            clock: self.clock.clone(),
-            load_catalog: Mutex::new(None),
-            laid: Vec::new(),
-            returned_at: self.returned_at,
-            departures: Default::default(),
-        }
+        // Its own reserver: what is reserved in one of the two is not in the other.
+        let identity = self.identity.photo();
+        let mut world = Self::holding(self.entities.clone(), storage, identity, self.clock.clone());
+        world.domain_epochs = self.domain_epochs;
+        world.nowhere = self.nowhere;
+        world.returned_at = self.returned_at;
+        world
     }
 }
 

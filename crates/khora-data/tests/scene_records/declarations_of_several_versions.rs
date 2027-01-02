@@ -83,7 +83,7 @@ fn assert_saved_whole(playing: &World, level: &SceneRecord, stamps: &dyn StampSo
     let (record, report): (_, Vec<ReportEntry>) =
         compose_reporting(level, &save, stamps).expect("composes");
     let mut loaded = declaring(TODAY);
-    prepare_game(&mut loaded, record)
+    prepare_game(&mut loaded, &record)
         .expect("the game loads")
         .commit(&mut loaded, Identity::Keep);
     for each in playing.iter_entities() {

@@ -17,8 +17,7 @@
 
 use super::decide::{bid, round};
 use super::*;
-use crate::gorna::arbiter::{Arbiter, Greedy, Proposal, Proposer, Refusal, Shield};
-use crate::gorna::decide::Plan;
+use crate::gorna::arbiter::{Arbiter, Greedy};
 use khora_core::agent::gorna::protocol::{BindingConstraint, DecidedBy, Rejected, Trigger};
 use khora_core::lane::cost::Device;
 
@@ -58,9 +57,10 @@ impl Proposer for Fixed {
         self.by
     }
 
-    fn propose(&self, round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> Proposal {
+    fn propose(&self, problem: &Problem<'_>) -> Proposal {
         let proposal = Proposal {
-            rows: bids
+            rows: problem
+                .bids
                 .iter()
                 .map(|bid| {
                     let wanted = self
@@ -74,7 +74,7 @@ impl Proposer for Fixed {
             price: None,
             rejected: Vec::new(),
         };
-        let verdict = Shield::check(round, bids, base, &proposal);
+        let verdict = Shield::check(problem, &proposal);
         self.verdicts
             .lock()
             .expect("the verdicts lock")
@@ -471,9 +471,10 @@ impl Proposer for Naming {
         self.by
     }
 
-    fn propose(&self, _: &Round<'_>, bids: &[&Bid], _: &[Plan]) -> Proposal {
+    fn propose(&self, problem: &Problem<'_>) -> Proposal {
         Proposal {
-            rows: bids
+            rows: problem
+                .bids
                 .iter()
                 .map(|bid| {
                     let named = self

@@ -19,14 +19,14 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
 use khora_core::ecs::entity::EntityId;
-use khora_core::ecs::{EntityReserver, PersistentId, ZoneId};
+use khora_core::ecs::{PersistentId, ZoneId};
 use khora_core::sync::LockExt;
 
 use super::clock::WorldClock;
 use super::identity::IdentityCell;
 use super::row_copy::RowWriter;
 use super::sleepers::Sleepers;
-use super::{next_instance_id, World, WorldPhoto};
+use super::{World, WorldPhoto};
 use crate::ecs::bitset::DomainBitset;
 use crate::ecs::domain_locations::DomainLocations;
 use crate::ecs::entity_store::EntityStore;
@@ -107,20 +107,12 @@ impl DetachedZone {
         }
         let mut identity = IdentityCell::seeded(0);
         identity.get_mut().bind_all(&self.people);
-        WorldPhoto(World {
-            entities: Shared::new(EntityStore::holding(self.zone, living, origin.nowhere)),
-            storage,
-            domain_epochs: [origin.clock.tick.0; SemanticDomain::COUNT],
-            identity,
-            nowhere: origin.nowhere,
-            reserver: Arc::new(EntityReserver::new()),
-            instance_id: next_instance_id(),
-            clock: origin.clock.clone(),
-            load_catalog: Mutex::new(None),
-            laid: Vec::new(),
-            returned_at: Default::default(),
-            departures: Default::default(),
-        })
+        let entities = EntityStore::holding(self.zone, living, origin.nowhere);
+        let clock = origin.clock.clone();
+        let mut world = World::holding(Shared::new(entities), storage, identity, clock);
+        world.domain_epochs = [origin.clock.tick.0; SemanticDomain::COUNT];
+        world.nowhere = origin.nowhere;
+        WorldPhoto(world)
     }
 }
 

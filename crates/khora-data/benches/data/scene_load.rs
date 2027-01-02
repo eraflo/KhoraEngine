@@ -103,7 +103,7 @@ fn bench_scene_load(c: &mut Criterion) {
         b.iter(|| {
             let mut target = World::new();
             let record = read_scene_file(black_box(&compact)).expect("decodes");
-            let prepared = prepare(&mut target, record).expect("prepares");
+            let prepared = prepare(&mut target, &record).expect("prepares");
             black_box(prepared.commit(&mut target, Identity::Keep));
         });
     });

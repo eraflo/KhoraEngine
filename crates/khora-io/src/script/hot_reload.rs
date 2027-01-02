@@ -220,11 +220,9 @@ fn script_hot_reload_system(
     // Filed, never compiled here: the `loading` family compiles off the frame.
     if let Some(requests) = requests {
         for (root, modules) in by_provider {
-            let refused = requests.dropped();
-            requests.send(CompileRequest::new(root.clone(), modules));
             // A full backlog refuses the newest request rather than drop a
             // waiting one — a mount's, which a host waits on.
-            if requests.dropped() > refused {
+            if !requests.send(CompileRequest::new(root.clone(), modules)) {
                 log::error!(
                     "scripts of {}: {REQUEST_BACKLOG} compiles already wait; this change was refused",
                     root.display()

@@ -22,8 +22,8 @@ use khora_core::lane::work::Work;
 use khora_core::lane::Leases;
 use khora_macros::{LaneInputs, LaneOutputs};
 
-use super::work::catch_unit;
 use super::LoadingFamily;
+use khora_core::util::panics::caught;
 
 /// What one decode is priced at before any is measured: a texture or a mesh
 /// of a few megabytes.
@@ -70,7 +70,7 @@ impl Work for DecodeWork {
         for request in assets {
             // A decoder that panics fails this asset alone: its failure is
             // staged, like any decode that could not be done.
-            let (decoded, lease) = catch_unit(|| inputs.decoding.decode_leased(&request))
+            let (decoded, lease) = caught(|| inputs.decoding.decode_leased(&request))
                 .unwrap_or_else(|why| {
                     let decoded = Decoded {
                         uuid: request.uuid,

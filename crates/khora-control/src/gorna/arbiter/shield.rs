@@ -17,7 +17,7 @@
 use khora_core::agent::gorna::protocol::BindingConstraint;
 use khora_core::agent::gorna::{AgentId, StrategyId};
 
-use super::super::decide::{breach, fits_envelope, Bid, Plan, Round};
+use super::super::decide::{breach, fits_envelope};
 use super::problem::Problem;
 use super::{planned, Proposal};
 
@@ -35,33 +35,21 @@ pub(crate) enum Refusal {
     },
 }
 
-/// Checks a proposal against the round.
+/// Checks a proposal against the problem.
 pub(crate) struct Shield;
 
 impl Shield {
-    /// Accepts `proposal` for `round`, or says why it may not be kept.
+    /// Accepts `proposal` for `problem`, or says why it may not be kept.
     ///
     /// Every planned row must be one the policies allow (or the base row), an
     /// agent holding a late or kept envelope stays on its base row, and the
-    /// frame's time and memory fit on every device. `plans` are admission's
-    /// plans, in the order of `bids`.
+    /// frame's time and memory fit on every device.
     ///
     /// # Errors
     ///
     /// Returns the first row ruled out, else the constraint the plan breaks.
-    pub(crate) fn check(
-        round: &Round<'_>,
-        bids: &[&Bid],
-        plans: &[Plan],
-        proposal: &Proposal,
-    ) -> Result<(), Refusal> {
-        // The round as it is planned: each row at the cost the horizon
-        // expects, against the target less the margin.
-        let problem = Problem::of(round, bids, plans);
-        let refs = problem.refs();
-        let round = &problem.round(round);
-        let bids = refs.as_slice();
-        for (agent, (bid, base)) in bids.iter().zip(plans).enumerate() {
+    pub(crate) fn check(problem: &Problem<'_>, proposal: &Proposal) -> Result<(), Refusal> {
+        for (agent, (bid, base)) in problem.bids.iter().zip(problem.base).enumerate() {
             let row = proposal.rows.get(agent).copied().flatten();
             if row.is_none() || row == base.row {
                 continue;
@@ -87,7 +75,11 @@ impl Shield {
                 return Err(refused());
             }
         }
-        match breach(round, bids, &planned(plans, proposal)) {
+        match breach(
+            &problem.round,
+            &problem.bids,
+            &planned(problem.base, proposal),
+        ) {
             Some(binding) => Err(Refusal::Breach(binding)),
             None => Ok(()),
         }

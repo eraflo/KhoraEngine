@@ -17,6 +17,7 @@
 
 use crate::agent_registry::AgentRegistry;
 use crate::budget_channel::BudgetChannel;
+use crate::held_agent::HeldAgent;
 use crate::worker_pool::WorkerPool;
 use buffers::FrameBuffers;
 use clocks::FrameClocks;
@@ -28,7 +29,6 @@ use khora_core::agent::{AgentDependency, ExecutionPhase};
 use khora_core::lane::OutputDeck;
 use khora_core::telemetry::TelemetryEvent;
 use khora_core::Runtime;
-use known::{Known, KnownAgents};
 use lending::Ledger;
 use roster::Roster;
 use std::sync::{Arc, Mutex};
@@ -39,7 +39,6 @@ mod buffers;
 mod clocks;
 mod execution;
 mod frame;
-mod known;
 mod layers;
 mod lending;
 mod panic_guard;
@@ -100,9 +99,6 @@ pub struct ExecutionScheduler {
     /// What agents wrote into the deck without declaring it, last frame
     /// (debug builds only; see [`undeclared_deck_writes`](Self::undeclared_deck_writes)).
     undeclared_deck_writes: Mutex<Vec<(AgentId, std::any::TypeId)>>,
-    /// Every agent met, with its name, its place and its timing: a quiet
-    /// frame locks no agent.
-    known: KnownAgents,
     /// The agents of the families on, and the order each phase runs them in.
     roster: Roster,
     /// The runs of the families at the background, off the frame.
@@ -131,7 +127,6 @@ impl ExecutionScheduler {
             parallel_execution: false,
             pool: WorkerPool::new(default_pool_size()),
             undeclared_deck_writes: Mutex::new(Vec::new()),
-            known: KnownAgents::default(),
             roster: Roster::default(),
             background: background::Background::new(default_background_size()),
             begun: false,
@@ -208,13 +203,13 @@ impl ExecutionScheduler {
         let mut waves: Vec<Vec<AgentId>> = Vec::new();
         for &phase in &self.phase_order {
             self.roster.prepare(phase);
-            let met = self.roster.met();
+            let held = self.roster.agents();
             let (fixed, once) = self.roster.split(phase);
             for order in [fixed, once] {
                 if order.is_empty() {
                     continue;
                 }
-                let agents: Vec<&Known> = order.iter().map(|&i| &met[i].1).collect();
+                let agents: Vec<&HeldAgent> = order.iter().map(|&i| &*held[i]).collect();
                 let metas = build_wave_metas(&agents);
                 for wave in partition_waves(&metas, true) {
                     let ids: Vec<AgentId> = wave.iter().map(|&i| metas[i].id).collect();

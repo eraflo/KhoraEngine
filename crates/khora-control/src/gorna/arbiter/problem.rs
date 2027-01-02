@@ -23,28 +23,27 @@ use khora_core::lane::cost::Device;
 
 use super::super::decide::{critical_paths, weight, Bid, Plan, Round};
 
-/// The problem `round` plans, its bids (in the order of `bids`) grown as
-/// the horizon expects.
-pub(crate) struct Problem {
-    /// The bids, each row above its agent's floor grown.
-    pub(crate) bids: Vec<Bid>,
-    /// The target the plans share.
-    pub(crate) target: Duration,
+/// The problem a round plans, built once for its proposers and its shield.
+///
+/// Its rows above the floor, other than the base row, are grown by the agent's
+/// expected growth. Its target is the round's less the margin, never less than
+/// the base plans take on the critical path: growth and margin weigh the
+/// upgrades, never refuse what admission let in.
+pub(crate) struct Problem<'p> {
+    /// The round as it is planned: its bids grown, its target less the margin.
+    pub(crate) round: Round<'p>,
+    /// The bids of `round`, by reference, in agent order.
+    pub(crate) bids: Vec<&'p Bid>,
+    /// What admission planned for each bid, in the same order.
+    pub(crate) base: &'p [Plan],
 }
 
-impl Problem {
-    /// Returns the problem `round` plans for `bids`, whose base plans are `base`.
-    ///
-    /// Rows above the floor, other than the base row, are grown by the agent's
-    /// expected growth. The plans share the target less the margin, never less
-    /// than the base plans take on the critical path: growth and margin weigh
-    /// the upgrades, never refuse what admission let in.
-    pub(crate) fn of(round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> Self {
-        let bids: Vec<Bid> = (bids.iter().zip(base))
-            .map(|(bid, plan)| grown(round, bid, plan.row))
-            .collect();
-        let refs: Vec<&Bid> = bids.iter().collect();
-        let paths = critical_paths(round, &refs, base);
+impl<'p> Problem<'p> {
+    /// Returns the problem `round` plans over `grown`, its bids as [`grown`] returns
+    /// them for the plans `base`.
+    pub(crate) fn of(round: &Round<'p>, grown: &'p [Bid], base: &'p [Plan]) -> Self {
+        let bids: Vec<&Bid> = grown.iter().collect();
+        let paths = critical_paths(round, &bids, base);
         let base_path = Device::ALL
             .into_iter()
             .map(|device| device.get(&paths))
@@ -54,27 +53,28 @@ impl Problem {
             .target
             .saturating_sub(round.planning.margin)
             .max(Duration::from_micros(base_path));
-        Self { bids, target }
-    }
-
-    /// Returns the bids, by reference, in their order.
-    pub(crate) fn refs(&self) -> Vec<&Bid> {
-        self.bids.iter().collect()
-    }
-
-    /// Returns `round` as this problem plans it: its bids, and its target.
-    pub(crate) fn round<'s>(&'s self, round: &Round<'s>) -> Round<'s> {
-        Round {
-            target: self.target,
-            bids: &self.bids,
-            ..round.clone()
+        Self {
+            round: Round {
+                target,
+                bids: grown,
+                ..round.clone()
+            },
+            bids,
+            base,
         }
     }
 }
 
+/// Returns `bids`, admitted at the plans `base`, as the horizon of `round` expects them.
+pub(crate) fn grown(round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> Vec<Bid> {
+    (bids.iter().zip(base))
+        .map(|(bid, plan)| grown_bid(round, bid, plan.row))
+        .collect()
+}
+
 /// Returns `bid` with each row above its floor, but its base row `base`,
 /// grown by its agent's expected growth when that growth is above 1.
-fn grown(round: &Round<'_>, bid: &Bid, base: Option<usize>) -> Bid {
+fn grown_bid(round: &Round<'_>, bid: &Bid, base: Option<usize>) -> Bid {
     let mut bid = bid.clone();
     let growth = round.planning.growth_of(bid.offer.agent);
     if !growth.is_finite() || growth <= 1.0 {

@@ -161,7 +161,7 @@ fn declared_names(record: &SceneRecord) -> Vec<&str> {
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
     let prepared = compose(base, save, &NoStamps)
-        .and_then(|record| prepare_game(&mut dst, record))
+        .and_then(|record| prepare_game(&mut dst, &record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst

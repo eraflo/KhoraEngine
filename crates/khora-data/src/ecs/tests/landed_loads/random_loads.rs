@@ -308,7 +308,7 @@ impl Level {
                 (prepared(world, &self.record, Some(into)), Some(into))
             }
             1 => {
-                let load = prepare(world, self.scattered(rng)).expect("prepares");
+                let load = prepare(world, &self.scattered(rng)).expect("prepares");
                 (load, None)
             }
             _ => (prepared(world, &self.scattered(rng), None), None),
@@ -543,7 +543,17 @@ impl Play {
 
     #[track_caller]
     fn land(&mut self, waiting: Waiting) {
-        let Waiting { level, load, opens } = waiting;
+        let Waiting {
+            level,
+            mut load,
+            opens,
+        } = waiting;
+        if !load.is_current(&self.world) {
+            // One landed since declared a component: this one adds nothing, and is read again.
+            let refused = load.commit(&mut self.world, Identity::Keep);
+            assert_eq!(refused.entities, [], "stale");
+            load = prepared(&self.world, &level.record, opens);
+        }
         let zone = opens.or(self.world.active_zone());
         let applied = load.commit(&mut self.world, Identity::Keep);
         assert_eq!(applied.report.entries, [], "nothing is adapted");

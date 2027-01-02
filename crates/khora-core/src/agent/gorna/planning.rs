@@ -16,13 +16,15 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use super::{AgentId, StrategyId};
 
 /// What a round plans for beyond its own frame: switch charges, margin, cost growth.
 ///
 /// The default plans for nothing beyond the frame: no charge, no margin, no
 /// growth.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Planning {
     /// How long a plan is meant to hold (H); zero charges no switch.
     pub horizon: Duration,

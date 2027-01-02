@@ -16,13 +16,13 @@
 
 use super::gpu::UnlitGpu;
 use crate::render::recording::{record_clear, scene_color, scene_depth};
+use crate::render::util::camera_uniforms;
 use crate::render::UnlitInputs;
 use khora_core::asset::Material;
 use khora_core::math::LinearRgba;
 use khora_core::renderer::api::command::{DrawCommand, LoadOp, RenderPassDescriptor};
 use khora_core::renderer::api::gpu_scene::{GpuMesh, ModelUniforms};
 use khora_core::renderer::api::material::MaterialUniforms;
-use khora_core::renderer::api::resource::CameraUniformData;
 use khora_core::renderer::error::RenderError;
 use khora_core::renderer::traits::CommandEncoder;
 use khora_core::renderer::GraphicsDevice;
@@ -45,18 +45,14 @@ impl UnlitGpu {
         let render_world = inputs.render_world;
         let target = &inputs.target;
         let clear = inputs.clear_color.0;
-        let (Some(view), Some((_, pipeline))) = (render_world.views.first(), self.pipeline) else {
+        let (Some(view), Some(pipeline)) = (render_world.views.first(), self.pipeline.get()) else {
             record_clear(encoder, target, clear, "Simple Unlit Clear-Only Pass")?;
             return Ok(());
         };
 
-        let camera = CameraUniformData {
-            view_projection: view.view_proj.to_cols_array_2d(),
-            camera_position: [view.position.x, view.position.y, view.position.z, 1.0],
-        };
         self.camera_ring.advance();
         self.camera_ring
-            .write(device, bytemuck::bytes_of(&camera))
+            .write(device, bytemuck::bytes_of(&camera_uniforms(view)))
             .map_err(RenderError::ResourceError)?;
         let camera_bind_group = *self.camera_ring.current_bind_group();
         self.model_ring.advance();
@@ -103,11 +99,11 @@ impl UnlitGpu {
             });
         }
 
-        let color = [scene_color(target, LoadOp::Clear(clear))];
+        let color = [scene_color(&target.color, LoadOp::Clear(clear))];
         let descriptor = RenderPassDescriptor {
             label: Some("Simple Unlit Pass"),
             color_attachments: &color,
-            depth_stencil_attachment: Some(scene_depth(target, LoadOp::Clear(1.0))),
+            depth_stencil_attachment: Some(scene_depth(&target.depth, LoadOp::Clear(1.0))),
         };
         let mut pass = encoder.begin_render_pass(&descriptor)?;
         pass.set_bind_group(0, &camera_bind_group, &[]);

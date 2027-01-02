@@ -14,7 +14,12 @@
 
 //! An agent's identity: the name its family declares.
 
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
+
 use serde::{Deserialize, Serialize};
+
+use crate::sync::LockExt;
 
 /// An agent's identity: its name, which its family declares
 /// ([`LaneFamily::AGENT`](crate::lane::family::LaneFamily::AGENT)).
@@ -51,12 +56,21 @@ impl Serialize for AgentId {
 }
 
 impl<'de> Deserialize<'de> for AgentId {
-    /// Reads an agent back by name, leaking the name for the program's life.
-    ///
-    /// Read each agent's name once (a journal's table of names), not once
-    /// per entry.
+    /// Reads an agent back by name; each name read is kept once, for the program's life.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
-        Ok(Self(Box::leak(name.into_boxed_str())))
+        Ok(Self(kept_name(name)))
     }
+}
+
+/// Returns `name` for the program's life, the same one each time it is read.
+fn kept_name(name: String) -> &'static str {
+    static READ: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
+    let mut read = READ.lock_recovered();
+    if let Some(kept) = read.get(name.as_str()) {
+        return kept;
+    }
+    let kept: &'static str = Box::leak(name.into_boxed_str());
+    read.insert(kept);
+    kept
 }

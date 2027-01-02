@@ -53,7 +53,9 @@ mod tests {
     use khora_core::agent::gorna::protocol::{
         Allocation, CostBasis, DecidedBy, Envelope, Epoch, Offer, OfferRow, Report, Trigger, Why,
     };
-    use khora_core::agent::gorna::{AgentId, Correction, EpochRecord, FrameSummary, StrategyId};
+    use khora_core::agent::gorna::{
+        AgentId, Correction, EpochDecision, EpochRecord, FrameSummary, StrategyId,
+    };
     use khora_core::agent::AgentImportance;
     use khora_core::lane::cost::{Cost, PerDevice};
 
@@ -97,36 +99,55 @@ mod tests {
         let oak = AgentId::new("journal-file-oak");
         let pine = AgentId::new("journal-file-pine");
         let epoch = |n: u64| EpochRecord {
-            allocation: Allocation {
-                epoch: Epoch(n),
-                trigger: if n == 1 {
-                    Trigger::Initial
-                } else {
-                    Trigger::FrameGovernor
+            decision: EpochDecision {
+                allocation: Allocation {
+                    epoch: Epoch(n),
+                    trigger: if n == 1 {
+                        Trigger::Initial
+                    } else {
+                        Trigger::FrameGovernor
+                    },
+                    envelopes: vec![
+                        (
+                            oak,
+                            Envelope {
+                                time: on_cpu(6_000),
+                                ..Envelope::default()
+                            },
+                        ),
+                        (
+                            pine,
+                            Envelope {
+                                time: on_cpu(2_000),
+                                ..Envelope::default()
+                            },
+                        ),
+                    ],
+                    pins: Vec::new(),
+                    allowed: Vec::new(),
+                    price: Some(0.5),
+                    lever: true,
+                    late: Vec::new(),
                 },
-                envelopes: vec![
-                    (
-                        oak,
-                        Envelope {
-                            time: on_cpu(6_000),
-                            ..Envelope::default()
-                        },
-                    ),
-                    (
-                        pine,
-                        Envelope {
-                            time: on_cpu(2_000),
-                            ..Envelope::default()
-                        },
-                    ),
-                ],
-                pins: Vec::new(),
-                allowed: Vec::new(),
-                price: Some(0.5),
-                lever: true,
-                late: Vec::new(),
+                target: Duration::from_micros(16_667),
+                why: Why {
+                    by: DecidedBy::Exact,
+                    trigger: Trigger::Initial,
+                    binding: None,
+                    rejected: Vec::new(),
+                },
+                corrections: vec![(
+                    oak,
+                    StrategyId::LowPower,
+                    Correction {
+                        factor: 1.25,
+                        spread: 0.125,
+                        runs: 16,
+                    },
+                )],
+                planning: khora_core::agent::gorna::Planning::default(),
+                planned: Vec::new(),
             },
-            target: Duration::from_micros(16_667),
             offers: vec![Offer {
                 agent: oak,
                 epoch: Epoch(n),
@@ -171,25 +192,10 @@ mod tests {
             policies: Vec::new(),
             hints: Vec::new(),
             reasons: vec!["the frame ran over its target".to_owned()],
-            why: Why {
-                by: DecidedBy::Exact,
-                trigger: Trigger::Initial,
-                binding: None,
-                rejected: Vec::new(),
-            },
             importance: vec![
                 (oak, AgentImportance::Critical),
                 (pine, AgentImportance::Optional),
             ],
-            corrections: vec![(
-                oak,
-                StrategyId::LowPower,
-                Correction {
-                    factor: 1.25,
-                    spread: 0.125,
-                    runs: 16,
-                },
-            )],
             memory: PerDevice {
                 gpu: Some(256 * 1024 * 1024),
                 ..PerDevice::default()
@@ -203,11 +209,9 @@ mod tests {
                 mean: Duration::from_millis(14),
             },
             in_force: Vec::new(),
-            planning: khora_core::agent::gorna::Planning::default(),
-            planned: Vec::new(),
         };
         let (first, mut second) = (epoch(1), epoch(2));
-        second.in_force = first.allocation.envelopes.clone();
+        second.in_force = first.decision.allocation.envelopes.clone();
         DecisionTrace {
             epochs: vec![first, second],
         }
@@ -306,16 +310,16 @@ mod tests {
         let replayed = replay(&trace, Arbiters::Planned);
         for (again, recorded) in replayed.epochs.iter().zip(&trace.epochs) {
             assert_eq!(
-                again.allocation, recorded.allocation,
+                again.allocation, recorded.decision.allocation,
                 "epoch {:?} decided again",
-                recorded.allocation.epoch
+                recorded.decision.allocation.epoch
             );
         }
         let summary: Vec<_> = (trace.epochs.iter())
             .map(|epoch| {
                 (
-                    epoch.allocation.epoch,
-                    epoch.allocation.trigger,
+                    epoch.decision.allocation.epoch,
+                    epoch.decision.allocation.trigger,
                     (epoch.reports.iter())
                         .map(|report| {
                             (

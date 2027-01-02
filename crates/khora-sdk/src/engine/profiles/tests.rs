@@ -215,14 +215,14 @@ fn first_epoch(engine: &EngineCore<Profiled>) -> EpochRecord {
 
 /// Whether the first round planned every row at `factor`, and planned some.
 fn planned_at(epoch: &EpochRecord, factor: f64) -> bool {
-    !epoch.corrections.is_empty()
-        && (epoch.corrections.iter())
+    !epoch.decision.corrections.is_empty()
+        && (epoch.decision.corrections.iter())
             .all(|(_, _, correction)| (correction.factor - factor).abs() < 1e-6)
 }
 
 /// The first round's corrections, factor only, for a message.
 fn factors(epoch: &EpochRecord) -> Vec<(AgentId, StrategyId, f64)> {
-    (epoch.corrections.iter())
+    (epoch.decision.corrections.iter())
         .map(|(agent, row, correction)| (*agent, *row, correction.factor))
         .collect()
 }
@@ -323,7 +323,7 @@ fn a_profile_seeds_the_next_run_and_shutdown_saves_it() {
         "nothing learnt yet: {:?}",
         factors(&first)
     );
-    let (agent, row, _) = first.corrections[0];
+    let (agent, row, _) = first.decision.corrections[0];
     let dcc = first_run.dcc().expect("the engine booted its DCC");
     let tx = dcc.event_sender();
     for _ in 0..30 {
@@ -371,7 +371,7 @@ fn a_profile_seeds_the_next_run_and_shutdown_saves_it() {
     let mut next_run = boot(Runtime::new());
     let next = first_epoch(&next_run);
     next_run.shutdown();
-    let of_the_family: Vec<f64> = (next.corrections.iter())
+    let of_the_family: Vec<f64> = (next.decision.corrections.iter())
         .filter(|(named, _, _)| *named == agent)
         .map(|(_, _, correction)| correction.factor)
         .collect();
@@ -531,7 +531,7 @@ fn a_run_that_never_shuts_down_keeps_what_it_learnt() {
     let first = first_epoch(&engine);
     // A family that does not run here (no audio device): nothing it
     // measures overwrites the factor the test makes it learn.
-    let (agent, row, _) = *(first.corrections.iter())
+    let (agent, row, _) = *(first.decision.corrections.iter())
         .find(|(agent, _, _)| *agent == AgentId::new("audio"))
         .expect("the audio family was planned");
     let dcc = engine.dcc().expect("the engine booted its DCC");

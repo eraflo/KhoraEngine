@@ -31,10 +31,10 @@ use khora_core::event::Channel;
 use khora_core::scene::SceneFile;
 use khora_core::sync::LockExt;
 use khora_data::ecs::{DetachedZone, EntityDirectory, World};
-use khora_data::scene::loading::LoadTicket;
+use khora_data::scene::loading::{LoadTicket, ReadLoad, ReadZones};
 use khora_data::scene::{
-    Away, FrozenStamps, GameZones, OpenZone, Prepared, SaveSections, SleepSweep, StampRevisions,
-    StampSource, ZoneSheet, ZoneSheetRequest,
+    Away, FrozenStamps, GameZones, OpenZone, SaveSections, SleepSweep, StampRevisions, StampSource,
+    ZoneSheet, ZoneSheetRequest,
 };
 
 use known::Opening;
@@ -95,16 +95,12 @@ impl ZoneHub {
             ticket,
             level,
             directory: world.directory(),
-            file: None,
-            sheet: None,
-            brought: Vec::new(),
-            without: Vec::new(),
         };
         let mut state = self.state.lock_recovered();
         state.zones.opening.insert(zone, opening);
     }
 
-    /// Forgets the opening, or the game, of ticket `ticket`, landed or withdrawn, if it is one.
+    /// Forgets the opening of ticket `ticket`, landed or withdrawn, if it is one.
     pub(crate) fn end(&self, ticket: LoadTicket) {
         let mut state = self.state.lock_recovered();
         let ended = state
@@ -112,9 +108,8 @@ impl ZoneHub {
             .opening
             .extract_if(.., |_, o| o.ticket == ticket);
         let ended: Vec<_> = ended.collect();
-        let game = state.games.remove(&ticket);
         drop(state);
-        drop((ended, game));
+        drop(ended);
     }
 
     /// Returns the ticket of the opening of `zone`, if it is being opened.
@@ -130,13 +125,11 @@ impl ZoneHub {
 
     /// Returns what `zone` is to be opened with; call it off the frame.
     pub(crate) fn kept(&self, zone: ZoneId) -> Kept {
-        let mut state = self.state.lock_recovered();
+        let state = self.state.lock_recovered();
         let game = state.zones.game.clone();
-        let mut directory = EntityDirectory::default();
-        if let Some(opening) = state.zones.opening.get_mut(&zone) {
-            directory = opening.directory.clone();
-            opening.without.clone_from(&game.without);
-        }
+        let opening = state.zones.opening.get(&zone);
+        let directory = opening.map(|opening| opening.directory.clone());
+        let directory = directory.unwrap_or_default();
         drop(state);
         let sheet = game.closed.get(&zone).cloned();
         // A zone opened first has no one from elsewhere.
@@ -155,38 +148,28 @@ impl ZoneHub {
         }
     }
 
-    /// Notes the file of the level that the opening of ticket `ticket` read, the sheet it was
-    /// prepared over, and those it brings that are away from their level.
-    pub(crate) fn note_read(
-        &self,
-        ticket: LoadTicket,
-        file: Arc<SceneFile>,
-        sheet: Option<Arc<ZoneSheet>>,
-        brought: Vec<Arc<Away>>,
-    ) {
-        let mut state = self.state.lock_recovered();
-        let mut openings = state.zones.opening.values_mut();
-        let former = openings
-            .find(|opening| opening.ticket == ticket)
-            .map(|opening| {
-                let sheet = std::mem::replace(&mut opening.sheet, sheet);
-                let brought = std::mem::replace(&mut opening.brought, brought);
-                (opening.file.replace(file), sheet, brought)
-            });
-        drop(state);
-        drop(former);
-    }
-
-    /// Returns whether `prepared` opens `zone` in `world` as it is to open now: over the sheet
-    /// it has, without the travellers met, naming whom it did.
+    /// Returns whether `read` opens `zone` in `world` as it is to open now: over the sheet
+    /// it has, `without` what the game goes without and the travellers met, naming whom it did.
     ///
     /// One that does not is to be prepared again: it is told who is in `world` now. One that does
     /// is about to land, and is told no more.
-    pub(crate) fn suits(&self, world: &mut World, zone: ZoneId, prepared: &Prepared) -> bool {
+    pub(crate) fn suits(
+        &self,
+        world: &mut World,
+        zone: ZoneId,
+        read: &ReadLoad,
+        without: &[AssetUUID],
+    ) -> bool {
+        let prepared = &read.prepared;
         let state = self.state.lock_recovered();
-        let zones = &state.zones;
-        let is_over = zones.is_over_its_sheet(zone) && zones.is_without_the_same(zone);
-        let suits = is_over && prepared.opens(zone, &state.zones.game.met);
+        let game = &state.zones.game;
+        let is_over = match (&read.zones, game.closed.get(&zone)) {
+            (ReadZones::Opening { sheet, .. }, kept) => {
+                sheet.as_ref().map(Arc::as_ptr) == kept.map(Arc::as_ptr)
+            }
+            _ => false,
+        };
+        let suits = is_over && game.without == without && prepared.opens(zone, &game.met);
         drop(state);
         let suits = suits && prepared.binds_as_now(world);
         let directory = if suits {
@@ -202,12 +185,9 @@ impl ZoneHub {
         suits
     }
 
-    /// Returns whether the opening of `zone`, refused, was prepared for what the game goes
-    /// without now.
-    ///
-    /// One that was not is to be prepared again: what it lacked may be accepted since.
-    pub(crate) fn is_refused_for_good(&self, zone: ZoneId) -> bool {
-        self.state.lock_recovered().zones.is_without_the_same(zone)
+    /// Returns whether the game goes without `missing` now, and nothing else.
+    pub(crate) fn is_without(&self, missing: &[AssetUUID]) -> bool {
+        self.state.lock_recovered().zones.game.without == missing
     }
 
     /// Notes that the game goes without `missing` too.
@@ -227,27 +207,27 @@ impl ZoneHub {
         state.zones.game.met.extend(travellers);
     }
 
-    /// Notes that `zone`, just landed in `world`, is open; it becomes the active one if it is
-    /// alone and the game has none.
-    pub(crate) fn open(&self, world: &mut World, zone: ZoneId) {
+    /// Notes that `zone`, just landed in `world` from `file`, is open; it becomes the active one
+    /// if it is alone and the game has none.
+    ///
+    /// `brought` are those it brings that are away from their level, as that level has them.
+    pub(crate) fn open(
+        &self,
+        world: &mut World,
+        zone: ZoneId,
+        file: Arc<SceneFile>,
+        brought: &[Arc<Away>],
+    ) {
         self.meet(world);
         let mut state = self.state.lock_recovered();
         let State { zones, tidying, .. } = &mut *state;
         let opened = zones.opening.remove(&zone);
-        let brought = opened.as_ref().map_or(&[][..], |opened| &opened.brought);
         let sheet = zones.game.note_landed(zone, brought);
         let open = &mut zones.game.open;
         let is_alone = open.is_empty();
         // What it brought may name whom nothing did as the search began.
         let sweep = tidying.sweep.take();
-        // One a load read nothing for was put back whole: it notes its file itself.
-        if let Some(Opening {
-            level,
-            file: Some(file),
-            ..
-        }) = &opened
-        {
-            let (level, file) = (*level, Arc::clone(file));
+        if let Some(level) = opened.as_ref().map(|opened| opened.level) {
             open.push(OpenZone { zone, level, file });
         }
         drop(state);
@@ -282,12 +262,7 @@ impl ZoneHub {
         if !is_back {
             return false;
         }
-        let mut state = self.state.lock_recovered();
-        if let Some(opening) = state.zones.opening.get_mut(&zone) {
-            opening.file = Some(whole.file);
-        }
-        drop(state);
-        self.open(world, zone);
+        self.open(world, zone, whole.file, &[]);
         true
     }
 
@@ -403,19 +378,6 @@ impl ZoneHub {
         world.forget_sleepers();
     }
 
-    /// Notes the zones of the game that the load of ticket `ticket` read.
-    pub(crate) fn note_game(&self, ticket: LoadTicket, zones: GameZones) {
-        let mut state = self.state.lock_recovered();
-        let former = state.games.insert(ticket, zones);
-        drop(state);
-        drop(former);
-    }
-
-    /// Takes the zones of the game that the load of ticket `ticket` read, if it read one.
-    pub(crate) fn take_game(&self, ticket: LoadTicket) -> Option<GameZones> {
-        self.state.lock_recovered().games.remove(&ticket)
-    }
-
     /// Has the zones and the sections be those of `game`, just landed in the place of one
     /// forgotten.
     ///
@@ -483,8 +445,6 @@ struct State {
     last_game: u64,
     /// The zones left whose sheet is not written yet, or that are being opened again.
     whole: HashMap<ZoneId, Whole>,
-    /// Those of the games read and not landed, by the ticket of the load.
-    games: HashMap<LoadTicket, GameZones>,
     tidying: Tidying,
 }
 

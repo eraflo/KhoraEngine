@@ -572,17 +572,10 @@ impl Place {
             .into_iter()
             .map(|held| held.layer.memory())
             .chain(self.kept.iter().map(|kept| kept.layer.memory()))
-            .fold(PerDevice::<u64>::default(), |sum, memory| PerDevice {
-                cpu: sum.cpu.saturating_add(memory.cpu),
-                gpu: sum.gpu.saturating_add(memory.gpu),
-                npu: sum.npu.saturating_add(memory.npu),
-                other: sum.other.saturating_add(memory.other),
+            .fold(PerDevice::<u64>::default(), |sum, memory| {
+                sum.with(&memory, u64::saturating_add)
             });
-        let room = &envelope.memory;
-        held.cpu <= room.cpu
-            && held.gpu <= room.gpu
-            && held.npu <= room.npu
-            && held.other <= room.other
+        held.is_within(&envelope.memory)
     }
 }
 
@@ -620,11 +613,7 @@ impl CheckedOut {
 /// Returns how well a run kept to `limit`: the limit over the busiest device's time,
 /// at most `1.0`; `1.0` when no time was lent or none was taken.
 fn on_time(limit: Duration, measured: &PerDevice<Duration>) -> f32 {
-    let took = measured
-        .cpu
-        .max(measured.gpu)
-        .max(measured.npu)
-        .max(measured.other);
+    let took = measured.most();
     if limit.is_zero() || took.is_zero() {
         return 1.0;
     }

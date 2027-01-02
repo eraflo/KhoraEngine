@@ -19,6 +19,7 @@ use crate::render::family::{LitInputs, RenderOutputs};
 use crate::render::recording::{
     record_clear, record_draws, record_transparent_pass, scene_color, scene_depth,
 };
+use crate::render::util::camera_uniforms;
 use crate::render::util::lit_draws::{collect_lit_draws, LitAssets, LitDraws, LitPipelines};
 use crate::render::util::variant_pipelines::Surface;
 use khora_core::math::{LinearRgba, Mat4};
@@ -26,7 +27,6 @@ use khora_core::renderer::api::command::{
     BindGroupDescriptor, BindGroupEntry, LoadOp, RenderPassDescriptor,
 };
 use khora_core::renderer::api::ibl::fill_ibl_bind_group_entries;
-use khora_core::renderer::api::resource::CameraUniformData;
 use khora_core::renderer::api::shadow::bindings::{binding, fill_shadow_bind_group_entries};
 use khora_core::renderer::api::shadow::{ShadowEntries, ShadowEntry};
 use khora_core::renderer::error::RenderError;
@@ -60,13 +60,9 @@ impl LitGpu {
             return Ok(());
         };
 
-        let camera = CameraUniformData {
-            view_projection: view.view_proj.to_cols_array_2d(),
-            camera_position: [view.position.x, view.position.y, view.position.z, 1.0],
-        };
         self.camera_ring.advance();
         self.camera_ring
-            .write(device, bytemuck::bytes_of(&camera))
+            .write(device, bytemuck::bytes_of(&camera_uniforms(view)))
             .map_err(RenderError::ResourceError)?;
         let camera_bind_group = *self.camera_ring.current_bind_group();
 
@@ -130,11 +126,11 @@ impl LitGpu {
         )?;
 
         {
-            let color = [scene_color(&target, LoadOp::Clear(clear))];
+            let color = [scene_color(&target.color, LoadOp::Clear(clear))];
             let descriptor = RenderPassDescriptor {
                 label: Some("Lit Forward Pass"),
                 color_attachments: &color,
-                depth_stencil_attachment: Some(scene_depth(&target, LoadOp::Clear(1.0))),
+                depth_stencil_attachment: Some(scene_depth(&target.depth, LoadOp::Clear(1.0))),
             };
             let encoder = out.scene.encoder();
             let mut pass = encoder.begin_render_pass(&descriptor)?;

@@ -28,7 +28,7 @@ fn save_and_load(playing: &World, level: &SceneRecord, mut session: World) -> Wo
     let save = capture_save(playing, AssetUUID::new(), level, &NoStamps)
         .unwrap_or_else(|error| panic!("the game does not save: {error}"));
     compose(level, &save, &NoStamps)
-        .and_then(|record| prepare_game(&mut session, record))
+        .and_then(|record| prepare_game(&mut session, &record))
         .unwrap_or_else(|error| panic!("the game does not load: {error}"))
         .commit(&mut session, Identity::Keep);
     session

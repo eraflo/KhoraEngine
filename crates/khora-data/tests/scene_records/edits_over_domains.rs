@@ -172,7 +172,7 @@ fn a_game_save_restores_any_edits_over_several_domains() {
             let read = read_save_file(&file).expect("the save is read");
             let mut dst = World::new();
             compose(&base, &read, &NoStamps)
-                .and_then(|record| prepare_game(&mut dst, record))
+                .and_then(|record| prepare_game(&mut dst, &record))
                 .unwrap_or_else(|e| panic!("seed {seed}, {name}: {e}"))
                 .commit(&mut dst, Identity::Keep);
             assert_came_back(&world, &dst, &format!("seed {seed}, {name}"));

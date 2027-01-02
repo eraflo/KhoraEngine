@@ -101,12 +101,8 @@ impl MachinePace {
         if let (Some(estimate), Some(busy), Some(planned)) =
             (seen.estimate, seen.busy, seen.planned)
         {
-            let busiest = (Device::ALL.into_iter())
-                .map(|device| device.get(&busy))
-                .max()
-                .unwrap_or_default();
-            self.beyond = less(&busy, &planned);
-            self.in_turn = estimate.saturating_sub(busiest);
+            self.beyond = busy.with(&planned, Duration::saturating_sub);
+            self.in_turn = estimate.saturating_sub(busy.most());
         }
 
         let late = seen.estimate.is_some_and(|e| e > seen.cadence.setpoint());
@@ -145,15 +141,6 @@ impl MachinePace {
             path.as_secs_f64() <= room
         })
     }
-}
-
-/// Returns `time` less `taken` on each device, never below zero.
-fn less(time: &PerDevice<Duration>, taken: &PerDevice<Duration>) -> PerDevice<Duration> {
-    let mut left = PerDevice::default();
-    for device in Device::ALL {
-        *device.get_mut(&mut left) = device.get(time).saturating_sub(device.get(taken));
-    }
-    left
 }
 
 /// Returns the most `period`s that fit [`LONGEST_FRAME`], at least 1.

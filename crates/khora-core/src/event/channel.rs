@@ -160,14 +160,17 @@ impl<T: Supersedes> Channel<T> {
         }
     }
 
-    /// Sends an item, replacing whatever it supersedes.
-    pub fn send(&self, item: T) {
+    /// Sends an item, replacing whatever it supersedes; returns whether nothing was lost.
+    ///
+    /// `false` when a full channel refused it, or dropped its oldest items for it: what
+    /// [`dropped`](Self::dropped) counts.
+    pub fn send(&self, item: T) -> bool {
         let Ok(mut ring) = self.ring.write() else {
             log::error!(
                 "the {} channel is poisoned; dropping an item",
                 std::any::type_name::<T>()
             );
-            return;
+            return false;
         };
 
         if T::COALESCES {
@@ -177,7 +180,7 @@ impl<T: Supersedes> Channel<T> {
                 // one, and moving it would show it the same subject twice.
                 let _earlier = std::mem::replace(earlier, item);
                 drop(ring);
-                return;
+                return true;
             }
         }
 
@@ -193,12 +196,13 @@ impl<T: Supersedes> Channel<T> {
                 }
                 WhenFull::Reject => {
                     ring.dropped += 1;
-                    return;
+                    return false;
                 }
             }
         }
         ring.items.push_back(item);
         drop(ring);
+        _oldest.is_empty()
     }
 
     /// Returns everything `cursor` has not seen, advancing it past what is returned.

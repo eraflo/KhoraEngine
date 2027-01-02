@@ -29,12 +29,12 @@ use super::{Sheet, TraitColumn};
 use crate::ecs::{Fates, Parent, SerializableParent};
 use crate::scene::component_registration::{registration_named, ComponentRegistration};
 use crate::scene::declared::described;
+use crate::scene::declared_cells::AsTheyAre;
 use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::{component, components_of, owned, Components, Pages};
 use crate::scene::record::SharedRecord;
 use crate::scene::record::{
-    same, to_record, Digest, EntityRef, Record, RecordError, ReferenceReader, ReferenceWriter,
-    ReportEntry, ReportKind,
+    same, to_record, Digest, EntityRef, Record, ReferenceWriter, ReportEntry, ReportKind,
 };
 use crate::scene::scene_record::SceneRecord;
 
@@ -113,24 +113,6 @@ impl Sheet {
             pages: pages.pages,
         };
         (record, laying.report)
-    }
-}
-
-/// Reads each entity as one of its own, so a check that compares two tells them apart.
-///
-/// No world holds them: the value is read to be checked, never kept.
-pub(in crate::scene) struct Apart;
-
-impl ReferenceReader for Apart {
-    fn read_entity(&mut self, reference: EntityRef) -> Result<EntityId, RecordError> {
-        let bits = match reference {
-            EntityRef::Id(id) => id.to_bits(),
-            EntityRef::Outside => u64::MAX,
-        };
-        Ok(EntityId {
-            index: (bits >> 32) as u32,
-            generation: bits as u32,
-        })
     }
 }
 
@@ -511,7 +493,7 @@ pub(in crate::scene) fn is_broken(
 
 /// Returns the paths of what the engine cannot use in `record`, `None` when it does not read.
 fn unusable(registration: &ComponentRegistration, record: &Record) -> Option<Vec<String>> {
-    let staged = (registration.stage)(record, &mut Apart).ok()?;
+    let staged = (registration.stage)(record, &mut AsTheyAre).ok()?;
     Some(
         staged
             .report

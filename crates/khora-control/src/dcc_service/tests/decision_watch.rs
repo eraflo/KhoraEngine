@@ -46,10 +46,10 @@ fn sorted(mut rows: Vec<(AgentId, StrategyId)>) -> Vec<(AgentId, StrategyId)> {
 
 /// The host time `record` lends `name`.
 fn host_time_lent(record: &EpochRecord, name: &'static str) -> Duration {
-    (record.allocation.envelopes.iter())
+    (record.decision.allocation.envelopes.iter())
         .find(|(agent, _)| *agent == AgentId::new(name))
         .map(|(_, envelope)| envelope.time.cpu)
-        .unwrap_or_else(|| panic!("no envelope for `{name}`: {:?}", record.allocation))
+        .unwrap_or_else(|| panic!("no envelope for `{name}`: {:?}", record.decision.allocation))
 }
 
 /// **The DCC publishes its last decision.**
@@ -71,7 +71,7 @@ fn the_dcc_publishes_its_last_decision() {
     assert!(
         host_time_lent(&last, "renderer") >= Duration::from_millis(5),
         "the round has room for the renderer's 5 ms upgrade: {:?}",
-        last.allocation
+        last.decision.allocation
     );
 
     let view = dcc
@@ -79,15 +79,24 @@ fn the_dcc_publishes_its_last_decision() {
         .latest()
         .expect("the DCC published its decision");
 
-    assert_eq!(view.epoch, last.allocation.epoch);
-    assert_eq!(view.trigger, last.allocation.trigger);
-    assert_eq!(view.target, last.target);
-    assert_eq!(view.why, last.why);
-    assert_eq!(view.envelopes, last.allocation.envelopes);
-    assert_eq!(view.corrections, last.corrections);
-    assert_eq!(view.planning, last.planning);
     assert_eq!(
-        sorted(view.planned.clone()),
+        view.decision.allocation.epoch,
+        last.decision.allocation.epoch
+    );
+    assert_eq!(
+        view.decision.allocation.trigger,
+        last.decision.allocation.trigger
+    );
+    assert_eq!(view.decision.target, last.decision.target);
+    assert_eq!(view.decision.why, last.decision.why);
+    assert_eq!(
+        view.decision.allocation.envelopes,
+        last.decision.allocation.envelopes
+    );
+    assert_eq!(view.decision.corrections, last.decision.corrections);
+    assert_eq!(view.decision.planning, last.decision.planning);
+    assert_eq!(
+        sorted(view.decision.planned.clone()),
         vec![
             (AgentId::new("audio"), StrategyId::LowPower),
             (AgentId::new("renderer"), StrategyId::Balanced),
@@ -109,8 +118,8 @@ fn a_recorded_epoch(epoch: u64, renderer_us: u64) -> EpochRecord {
         Trigger::Overruns,
         vec![(renderer, cpu_envelope(renderer_us))],
     ));
-    recorded.target = Duration::from_micros(33_333);
-    recorded.why = Why {
+    recorded.decision.target = Duration::from_micros(33_333);
+    recorded.decision.why = Why {
         by: DecidedBy::Exact,
         trigger: Trigger::Overruns,
         binding: Some(BindingConstraint::Time(Device::Gpu)),
@@ -120,7 +129,7 @@ fn a_recorded_epoch(epoch: u64, renderer_us: u64) -> EpochRecord {
             over: BindingConstraint::Time(Device::Gpu),
         }],
     };
-    recorded.corrections = vec![(
+    recorded.decision.corrections = vec![(
         renderer,
         StrategyId::Balanced,
         Correction {
@@ -129,11 +138,11 @@ fn a_recorded_epoch(epoch: u64, renderer_us: u64) -> EpochRecord {
             runs: 24,
         },
     )];
-    recorded.planning = Planning {
+    recorded.decision.planning = Planning {
         margin: Duration::from_millis(2),
         ..Planning::default()
     };
-    recorded.planned = vec![(renderer, StrategyId::Balanced)];
+    recorded.decision.planned = vec![(renderer, StrategyId::Balanced)];
     recorded
 }
 
@@ -168,15 +177,8 @@ fn a_replayed_epoch_publishes_the_reasons_it_replays() {
     assert_eq!(
         view,
         Some(DecisionView {
-            epoch: last.allocation.epoch,
-            trigger: last.allocation.trigger,
-            target: last.target,
-            why: last.why.clone(),
-            envelopes: last.allocation.envelopes.clone(),
-            planned: last.planned.clone(),
-            corrections: last.corrections.clone(),
-            planning: last.planning.clone(),
-            replayed: true,
+            decision: last.decision,
+            replayed: true
         })
     );
 }
@@ -200,16 +202,16 @@ fn the_journal_records_the_rows_planned() {
         assert!(
             host_time_lent(record, "renderer") >= Duration::from_millis(5),
             "the round has room for the renderer's 5 ms upgrade: {:?}",
-            record.allocation
+            record.decision.allocation
         );
         assert_eq!(
-            sorted(record.planned.clone()),
+            sorted(record.decision.planned.clone()),
             vec![
                 (AgentId::new("audio"), StrategyId::LowPower),
                 (AgentId::new("renderer"), StrategyId::Balanced),
             ],
             "epoch {:?} names the rows it planned",
-            record.allocation.epoch
+            record.decision.allocation.epoch
         );
     }
     let last = journaled.last().expect("the last epoch");
@@ -217,7 +219,10 @@ fn the_journal_records_the_rows_planned() {
         .decision_watch()
         .latest()
         .expect("the DCC published its decision");
-    assert_eq!(sorted(last.planned.clone()), sorted(view.planned));
+    assert_eq!(
+        sorted(last.decision.planned.clone()),
+        sorted(view.decision.planned)
+    );
 }
 
 /// **A live round after a replay publishes its own decision.**
@@ -231,7 +236,7 @@ fn the_journal_records_the_rows_planned() {
 fn a_live_round_after_a_replay_publishes_its_own_decision() {
     let (mut dcc, rx) = a_recording_dcc_of_two_agents();
     let mut recorded = a_recorded_epoch(41, 3_000);
-    recorded.planned = Vec::new();
+    recorded.decision.planned = Vec::new();
     dcc.replay_decisions(DecisionTrace {
         epochs: vec![recorded],
     });
@@ -240,7 +245,7 @@ fn a_live_round_after_a_replay_publishes_its_own_decision() {
     let live = wait_for(3, || {
         records(&dcc)
             .iter()
-            .any(|record| record.allocation.epoch.0 > 41)
+            .any(|record| record.decision.allocation.epoch.0 > 41)
     });
     // A few ticks more, for a DCC that would publish late.
     thread::sleep(Duration::from_millis(50));
@@ -253,14 +258,23 @@ fn a_live_round_after_a_replay_publishes_its_own_decision() {
         .expect("the DCC published its decision");
 
     assert!(!view.replayed, "decided live: {view:?}");
-    assert_eq!(view.epoch, last.allocation.epoch);
-    assert!(view.epoch.0 > 41, "{view:?}");
-    assert_eq!(view.target, last.target);
-    assert_eq!(view.why, last.why);
-    assert_eq!(view.envelopes, last.allocation.envelopes);
-    assert_eq!(sorted(view.planned.clone()), sorted(last.planned.clone()));
     assert_eq!(
-        sorted(view.planned),
+        view.decision.allocation.epoch,
+        last.decision.allocation.epoch
+    );
+    assert!(view.decision.allocation.epoch.0 > 41, "{view:?}");
+    assert_eq!(view.decision.target, last.decision.target);
+    assert_eq!(view.decision.why, last.decision.why);
+    assert_eq!(
+        view.decision.allocation.envelopes,
+        last.decision.allocation.envelopes
+    );
+    assert_eq!(
+        sorted(view.decision.planned.clone()),
+        sorted(last.decision.planned.clone())
+    );
+    assert_eq!(
+        sorted(view.decision.planned),
         vec![
             (AgentId::new("audio"), StrategyId::LowPower),
             (AgentId::new("renderer"), StrategyId::Balanced),

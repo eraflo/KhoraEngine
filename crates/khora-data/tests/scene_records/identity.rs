@@ -249,7 +249,7 @@ fn replacing_a_world_repeatedly_reuses_the_freed_slots() {
     let record = capture_world(&world).expect("captures");
     let mut highest = 0;
     for round in 0..20 {
-        let prepared = khora_data::scene::prepare(&mut world, record.clone())
+        let prepared = khora_data::scene::prepare(&mut world, &record)
             .unwrap_or_else(|e| panic!("round {round}: the scene prepares: {e}"));
         let old: Vec<EntityId> = world.iter_entities().collect();
         for entity in old {

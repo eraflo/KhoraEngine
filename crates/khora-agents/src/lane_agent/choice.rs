@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use khora_core::agent::gorna::protocol::Envelope;
 use khora_core::agent::gorna::StrategyId;
-use khora_core::lane::cost::{Cost, PerDevice};
+use khora_core::lane::cost::Cost;
 use khora_core::lane::level::{Impact, Level};
 
 use super::{LaneAgent, Lent};
@@ -56,17 +56,9 @@ pub(super) fn quality_of(quote: Option<&Cost>, level: &Level) -> f32 {
     impact_of(quote, level).quality() * quote.map_or(1.0, Cost::served)
 }
 
-/// Returns whether every device's `value` is within its `limit`.
-fn within<T: PartialOrd + Copy>(value: &PerDevice<T>, limit: &PerDevice<T>) -> bool {
-    value.cpu <= limit.cpu
-        && value.gpu <= limit.gpu
-        && value.npu <= limit.npu
-        && value.other <= limit.other
-}
-
 /// Returns whether `cost` fits `envelope`: its time and memory, on every device.
 pub(super) fn fits(cost: &Cost, envelope: &Envelope) -> bool {
-    within(&cost.time, &envelope.time) && within(&cost.memory, &envelope.memory)
+    cost.time.is_within(&envelope.time) && cost.memory.is_within(&envelope.memory)
 }
 
 /// Returns whether the agent never runs `row` while a row of `others`, each
@@ -85,8 +77,8 @@ pub(super) fn dominated(
         .any(|(other, other_lane, other_cost, other_quality)| {
             *other_lane != lane
                 && *other_quality >= quality
-                && within(&other_cost.time, &cost.time)
-                && within(&other_cost.memory, &cost.memory)
+                && other_cost.time.is_within(&cost.time)
+                && other_cost.memory.is_within(&cost.memory)
                 && (*other_quality > quality
                     || other_cost.time != cost.time
                     || other_cost.memory != cost.memory

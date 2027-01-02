@@ -17,16 +17,15 @@
 //!
 //! See the book: concepts/the-frame.md, "Startup, once".
 
-use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use khora_core::event::Channel;
 use khora_core::lane::Reserve;
-use khora_core::sync::LockExt;
 use khora_core::Runtime;
 use khora_script::toolchain::ScriptCompiler;
+
+use crate::tickets::TicketBoard;
 
 pub use khora_script::toolchain::{CompileDone, CompileRequest, CompileTicket};
 
@@ -34,23 +33,12 @@ pub use khora_script::toolchain::{CompileDone, CompileRequest, CompileTicket};
 /// it did not land.
 pub type CompileTicketOutcome = Result<usize, String>;
 
-/// The tickets filed and not landed, each with the root it compiles, and the
-/// outcomes landed and not taken.
-#[derive(Default)]
-struct CompileTickets {
-    pending: BTreeMap<CompileTicket, PathBuf>,
-    landed: HashMap<CompileTicket, CompileTicketOutcome>,
-}
-
 /// The script compiles filed by ticket: the requests sent, and the outcomes
 /// landed, by ticket.
-///
-/// Its locks are leaves: held only to file, look up or take, never across a
-/// call out.
 pub struct CompileHub {
     requests: Channel<CompileRequest>,
-    next: AtomicU64,
-    tickets: Mutex<CompileTickets>,
+    /// Each with the root it compiles.
+    tickets: TicketBoard<CompileTicket, PathBuf, CompileTicketOutcome>,
 }
 
 impl CompileHub {
@@ -58,8 +46,7 @@ impl CompileHub {
     pub fn new(requests: Channel<CompileRequest>) -> Self {
         Self {
             requests,
-            next: AtomicU64::new(1),
-            tickets: Mutex::new(CompileTickets::default()),
+            tickets: TicketBoard::new(CompileTicket),
         }
     }
 
@@ -73,62 +60,39 @@ impl CompileHub {
         root: impl Into<PathBuf>,
         modules: impl IntoIterator<Item = String>,
     ) -> CompileTicket {
-        let ticket = CompileTicket(self.next.fetch_add(1, Ordering::Relaxed));
         let mut request = CompileRequest::new(root, modules);
+        let ticket = self.tickets.take_up(request.root.clone());
         request.tickets.insert(ticket);
-        let root = request.root.clone();
-        let mut tickets = self.tickets.lock_recovered();
-        // The channel refuses a request it cannot hold: nothing waiting is
-        // dropped for this one.
-        let refused = self.requests.dropped();
-        self.requests.send(request);
-        if self.requests.dropped() > refused {
-            tickets.landed.insert(
-                ticket,
-                Err("too many compiles already wait; this one was refused".to_owned()),
-            );
-        } else {
-            tickets.pending.insert(ticket, root);
-        }
+        self.tickets.send(ticket, &self.requests, request, || {
+            Err("too many compiles already wait; this one was refused".to_owned())
+        });
         ticket
     }
 
     /// Takes the outcome of the compile filed as `ticket`, once it landed:
     /// `None` while it is in flight, and once taken.
     pub fn take_outcome(&self, ticket: CompileTicket) -> Option<CompileTicketOutcome> {
-        self.tickets.lock_recovered().landed.remove(&ticket)
+        self.tickets.take_outcome(ticket)
     }
 
     /// Returns whether the compile filed as `ticket` is still in flight.
     pub fn is_pending(&self, ticket: CompileTicket) -> bool {
-        self.tickets.lock_recovered().pending.contains_key(&ticket)
+        self.tickets.is_pending(ticket)
     }
 
     /// Lands `Err("unmounted")` for every ticket of `root` still in flight.
     ///
     /// Call before dropping the root's requests on an unmount.
     pub fn withdraw(&self, root: &Path) {
-        let mut tickets = self.tickets.lock_recovered();
-        let withdrawn: Vec<CompileTicket> = tickets
-            .pending
-            .iter()
-            .filter(|(_, of)| of.as_path() == root)
-            .map(|(ticket, _)| *ticket)
-            .collect();
-        for ticket in withdrawn {
-            tickets.pending.remove(&ticket);
-            tickets.landed.insert(ticket, Err("unmounted".to_owned()));
-        }
+        let mut tickets = self.tickets.lock();
+        tickets.withdraw(|of| of == root, || Err("unmounted".to_owned()));
     }
 
     /// Files `outcome` under `ticket`, whose compile landed.
     ///
     /// A ticket withdrawn meanwhile keeps the outcome it landed with.
     pub(crate) fn land(&self, ticket: CompileTicket, outcome: CompileTicketOutcome) {
-        let mut tickets = self.tickets.lock_recovered();
-        if tickets.pending.remove(&ticket).is_some() {
-            tickets.landed.insert(ticket, outcome);
-        }
+        self.tickets.land(ticket, outcome);
     }
 }
 

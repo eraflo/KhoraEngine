@@ -15,14 +15,12 @@
 //! What is known of the zones of a game, outside the world.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::ZoneId;
-use khora_core::scene::SceneFile;
 use khora_data::ecs::EntityDirectory;
 use khora_data::scene::loading::LoadTicket;
-use khora_data::scene::{Away, GameZones, ZoneSheet};
+use khora_data::scene::GameZones;
 
 use super::{ZoneRefused, ZoneStage, ZoneState};
 
@@ -48,23 +46,6 @@ impl Zones {
             Some(kept) if kept != level => Err(ZoneRefused::OtherLevel { zone, kept }),
             _ => Ok(()),
         }
-    }
-
-    /// Returns whether the opening of `zone` was prepared over the sheet it has now.
-    pub(super) fn is_over_its_sheet(&self, zone: ZoneId) -> bool {
-        let opening = self.opening.get(&zone);
-        let over = opening.and_then(|opening| opening.sheet.as_ref());
-        match (over, self.game.closed.get(&zone)) {
-            (Some(over), Some(kept)) => Arc::ptr_eq(over, kept),
-            (None, None) => true,
-            _ => false,
-        }
-    }
-
-    /// Returns whether the opening of `zone` was prepared without what the game goes without now.
-    pub(super) fn is_without_the_same(&self, zone: ZoneId) -> bool {
-        let opening = self.opening.get(&zone);
-        opening.is_none_or(|opening| opening.without == self.game.without)
     }
 
     /// Takes in `openings`, but those of a zone that is there, or kept over another level.
@@ -101,12 +82,4 @@ pub(super) struct Opening {
     pub(super) level: AssetUUID,
     /// Who the entities of the world were as it was filed, or last turned down.
     pub(super) directory: EntityDirectory,
-    /// The level's file, once read.
-    pub(super) file: Option<Arc<SceneFile>>,
-    /// The sheet it was then prepared over, if the zone had one.
-    pub(super) sheet: Option<Arc<ZoneSheet>>,
-    /// Those it then brings that are away from their level, as that level has them.
-    pub(super) brought: Vec<Arc<Away>>,
-    /// The stamps and levels it was last prepared without.
-    pub(super) without: Vec<AssetUUID>,
 }

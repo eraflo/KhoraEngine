@@ -160,11 +160,11 @@ pub(super) fn paint_decision_cards(
     if view.replayed {
         cy = card.sentence(ui, cy, READ_BACK, 10.5, theme.text_muted);
     }
-    let lent = (view.envelopes.iter())
+    let lent = (view.decision.allocation.envelopes.iter())
         .find(|(named, _)| *named == agent.id)
         .map(|(_, envelope)| *envelope);
     let Some(lent) = lent else {
-        let line = format!("Not lent in epoch {}.", view.epoch.0);
+        let line = format!("Not lent in epoch {}.", view.decision.allocation.epoch.0);
         cy = card.sentence(ui, cy, &line, 11.0, theme.text_muted);
         return cy + 10.0;
     };
@@ -227,7 +227,7 @@ fn paint_rows(
     theme: &UiTheme,
 ) -> f32 {
     let running = agent.report.row;
-    let planned = (view.planned.iter())
+    let planned = (view.decision.planned.iter())
         .find(|(named, _)| *named == agent.id)
         .map(|(_, row)| *row);
     match planned {
@@ -285,7 +285,7 @@ fn paint_why(
         ui,
         cy,
         "Opened by",
-        trigger_name(view.trigger),
+        trigger_name(view.decision.allocation.trigger),
         theme.text,
         theme,
     );
@@ -293,11 +293,11 @@ fn paint_why(
         ui,
         cy,
         "Decided by",
-        decider_name(view.why.by),
+        decider_name(view.decision.why.by),
         theme.text,
         theme,
     );
-    if let Some(binding) = view.why.binding {
+    if let Some(binding) = view.decision.why.binding {
         cy = card.line(
             ui,
             cy,
@@ -307,17 +307,17 @@ fn paint_why(
             theme,
         );
     }
-    if !view.planning.margin.is_zero() {
+    if !view.decision.planning.margin.is_zero() {
         cy = card.line(
             ui,
             cy,
             "Risk margin kept",
-            &millis(view.planning.margin),
+            &millis(view.decision.planning.margin),
             theme.text,
             theme,
         );
     }
-    for refused in (view.why.rejected.iter()).filter(|refused| refused.agent == agent.id) {
+    for refused in (view.decision.why.rejected.iter()).filter(|refused| refused.agent == agent.id) {
         cy = paint_refusal(ui, card, cy + 6.0, refused.row, refused.over, theme);
     }
     cy
@@ -387,7 +387,7 @@ fn paint_learnt(
         ("measured ÷ quoted", theme.text_muted),
         theme,
     );
-    let rows: Vec<_> = (view.corrections.iter())
+    let rows: Vec<_> = (view.decision.corrections.iter())
         .filter(|(named, _, _)| *named == agent.id)
         .collect();
     if rows.iter().all(|(_, _, correction)| correction.runs == 0) {
@@ -432,7 +432,7 @@ fn paint_learnt(
         let charge = if runs {
             "running".to_owned()
         } else {
-            (view.planning.switch.iter())
+            (view.decision.planning.switch.iter())
                 .find(|(named, switched, _)| *named == agent.id && switched == row)
                 .map_or_else(|| "—".to_owned(), |(_, _, charge)| millis(*charge))
         };

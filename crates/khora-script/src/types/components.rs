@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 
 use super::{Checker, Context, Ty};
-use crate::ast::{BinaryOp, Expr, StructDecl, UnaryOp};
+use crate::ast::{Expr, StructDecl, UnaryOp};
 use crate::diagnostics::Span;
 
 /// The names the language keeps for its operations on an entity: no function
@@ -552,7 +552,7 @@ pub(super) fn sketch(expr: &Expr) -> String {
             format!("{symbol}{}", sketch(operand))
         }
         Expr::Binary { op, lhs, rhs, .. } => {
-            format!("{} {} {}", sketch(lhs), symbol(*op), sketch(rhs))
+            format!("{} {} {}", sketch(lhs), op.symbol(), sketch(rhs))
         }
         _ => "…".to_owned(),
     }
@@ -568,24 +568,5 @@ pub(super) fn sketch_receiver(expr: &Expr) -> String {
         | Expr::Assign { .. }
         | Expr::Cast { .. } => format!("({})", sketch(expr)),
         _ => sketch(expr),
-    }
-}
-
-fn symbol(op: BinaryOp) -> &'static str {
-    match op {
-        BinaryOp::Add => "+",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Div => "/",
-        BinaryOp::Rem => "%",
-        BinaryOp::Eq => "==",
-        BinaryOp::NotEq => "!=",
-        BinaryOp::Less => "<",
-        BinaryOp::LessEq => "<=",
-        BinaryOp::Greater => ">",
-        BinaryOp::GreaterEq => ">=",
-        BinaryOp::And => "&&",
-        BinaryOp::Or => "||",
-        BinaryOp::Coalesce => "??",
     }
 }

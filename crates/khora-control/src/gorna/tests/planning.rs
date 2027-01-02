@@ -19,8 +19,8 @@
 use super::decide::{bid, round};
 use super::*;
 use crate::cost_model::ComplexityClass;
-use crate::gorna::arbiter::{Arbiter, Proposal, Refusal, Shield};
-use crate::gorna::decide::{admit, Admission, Plan};
+use crate::gorna::arbiter::Arbiter;
+use crate::gorna::decide::{admit, Admission};
 use crate::gorna::planning::{growth, margin, z_of, Planner, PlanningConfig};
 use khora_core::agent::gorna::protocol::{BindingConstraint, Trigger};
 use khora_core::agent::gorna::Planning;
@@ -877,7 +877,7 @@ fn the_shield_checks_the_planned_target() {
     let (admitted_bids, base) = admitted(&planned);
 
     assert_eq!(
-        Shield::check(
+        checked(
             &planned,
             &admitted_bids,
             &base,
@@ -887,7 +887,7 @@ fn the_shield_checks_the_planned_target() {
         "7 + 2 ms are over 10 − 2 ms"
     );
     assert_eq!(
-        Shield::check(
+        checked(
             &planned,
             &admitted_bids,
             &base,
@@ -897,7 +897,7 @@ fn the_shield_checks_the_planned_target() {
         "6 + 2 ms are at 10 − 2 ms"
     );
     assert_eq!(
-        Shield::check(
+        checked(
             &planned,
             &admitted_bids,
             &base,
@@ -909,7 +909,7 @@ fn the_shield_checks_the_planned_target() {
     let unplanned = round(Trigger::Refresh, 10_000, &bids);
     let (unplanned_bids, unplanned_base) = admitted(&unplanned);
     assert_eq!(
-        Shield::check(
+        checked(
             &unplanned,
             &unplanned_bids,
             &unplanned_base,
@@ -925,7 +925,7 @@ fn the_shield_checks_the_planned_target() {
     };
     let (grown_bids, grown_base) = admitted(&grown);
     assert_eq!(
-        Shield::check(
+        checked(
             &grown,
             &grown_bids,
             &grown_base,
@@ -935,7 +935,7 @@ fn the_shield_checks_the_planned_target() {
         "7 × 1.5 + 2 ms are over 11 ms"
     );
     assert_eq!(
-        Shield::check(
+        checked(
             &grown,
             &grown_bids,
             &grown_base,

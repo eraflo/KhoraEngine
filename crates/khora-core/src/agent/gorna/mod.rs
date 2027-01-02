@@ -19,20 +19,24 @@ mod agent_id;
 mod correction;
 mod decision_trace;
 mod decision_view;
+mod epoch_decision;
 mod frame_report;
 mod offer;
 mod offer_request;
 mod planning;
+mod present;
 mod profile;
 pub mod protocol;
 mod report;
 mod why;
+mod written_price;
 
 pub use agent_hints::{AgentHints, EngineHint};
 pub use agent_id::AgentId;
 pub use correction::Correction;
 pub use decision_trace::{DecisionTrace, EpochRecord, FrameSummary};
 pub use decision_view::{DecisionView, DecisionWatch};
+pub use epoch_decision::EpochDecision;
 pub use planning::Planning;
 pub use profile::{CostProfile, ProfileRow};
 

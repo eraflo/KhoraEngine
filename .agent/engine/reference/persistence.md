@@ -18,11 +18,12 @@ The components they hold: [`ecs-data.md`](./ecs-data.md).
   - A running world's stamps are read through its revisions (`LaidStamps`, `khora-data/src/scene/stamp/`): the one each
     imprint was laid from, not the file as it stands. A raw `StampSource` is for setup, tests and scratch worlds.
   - A load can be **prepared off the frame** without the `World`: `prepare_with(&LoadCatalog, ReservationHold, &record)`
-    (and `prepare_game_with`). `World::load_catalog()` is what a prepare reads of the world;
+    (and `prepare_save_with` for a game). `World::load_catalog()` is what a prepare reads of the world;
     its generation moves when a component is registered, declared, relaid out, moved or given another provenance.
     `World::hold_reservations()` holds the reserved ids across frames until `commit` or until the hold is dropped.
-    A load committed after its world's components changed is prepared again against them; one committed into
-    another world adds nothing (`NotLoaded`).
+    A load **stale** at its commit (its world's components, or the sleepers its names bind to, changed since; or it
+    is another world's) adds nothing and says so (`NotLoaded`): who asked prepares it again. The hub does it by
+    itself: a stale load is filed again under its ticket.
   - A tool or game that loads a scene while frames run **files** it with the `SceneLoadHub` (`khora-io/src/scene_loads/mod.rs`)
     and reads its outcome by `LoadTicket`. The `loading` family prepares it off the frame; `scene_intake` commits it at
     the boundary. Loads land in the order they were filed, and a cancelled one lands nothing. Never load a scene on the
@@ -208,7 +209,8 @@ what empties the world lets every sleeper go (`World::forget_sleepers`). Ids are
 work): a component whose type can name an entity is read by it, whatever its provenance; an `EntityId` kept outside the world, in a `#[component(skip)]` field
 or in a `no_serializable` component is not seen, and dies with its zone. `entity_with_id` and `persistent_id` answer for the living alone: code that writes a reference down asks `World::identity_even_asleep`, or drops the name of a sleeper.
 
-A load filed with the hub is let go of its source off the frame (`Prepared::without_source`): refused at the boundary, it is prepared again from its request.
+A `Prepared` keeps no source. A load filed with the hub refused at the boundary is prepared again from its request (`PreparedLoad::refile`), and what it
+read of its files (the zones of a game, the level and sheet of a zone) lands with it (`ReadLoad`).
 
 **Format version.** `SCENE_FORMAT_VERSION` is 3 (`khora-core/src/scene/format.rs`); the compact layout is 4, the only one read. Older files fail with
 `SceneFileReadError::OldFormat` — the v1 readers were removed after a one-time upgrade (commit `2daeeb9`).

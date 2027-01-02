@@ -120,7 +120,7 @@ fn played() -> Played {
 fn load(base: &SceneRecord, save: &SaveRecord) -> World {
     let mut dst = World::new();
     let prepared = compose(base, save, &NoStamps)
-        .and_then(|record| prepare_game(&mut dst, record))
+        .and_then(|record| prepare_game(&mut dst, &record))
         .unwrap_or_else(|e| panic!("the game did not load: {e}"));
     prepared.commit(&mut dst, Identity::Keep);
     dst
@@ -307,7 +307,7 @@ fn a_game_save_loads_against_its_scene_saved_again_under_a_new_declaration() {
 
     let mut dst = World::new();
     let prepared = compose(&base, &save, &NoStamps)
-        .and_then(|record| prepare_game(&mut dst, record))
+        .and_then(|record| prepare_game(&mut dst, &record))
         .unwrap_or_else(|e| {
             panic!("a save against its scene saved under a new declaration does not load: {e}")
         });

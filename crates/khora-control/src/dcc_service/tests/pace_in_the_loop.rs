@@ -33,7 +33,7 @@ fn periods(dcc: &DccService, hz: f32) -> u32 {
 /// Whether the last round planned `agent`'s upgrade.
 fn upgraded(dcc: &DccService, agent: &'static str) -> bool {
     records(dcc).last().is_some_and(|record| {
-        (record.planned.iter())
+        (record.decision.planned.iter())
             .any(|(id, row)| *id == AgentId::new(agent) && *row == StrategyId::Balanced)
     })
 }
@@ -158,7 +158,7 @@ fn row(id: StrategyId, quality: f32, host: f64, gpu: f64) -> OfferRow {
 fn planned(dcc: &DccService, agent: &'static str) -> StrategyId {
     (records(dcc).last())
         .and_then(|record| {
-            (record.planned.iter())
+            (record.decision.planned.iter())
                 .find(|(id, _)| *id == AgentId::new(agent))
                 .map(|(_, row)| *row)
         })
@@ -238,7 +238,10 @@ fn no_round_is_lent_past_fifty_milliseconds_on_the_way_to_a_slower_display() {
     run(&dcc, 60.0, 2.0, |_| (60.0, 1.0));
     let settled = periods(&dcc, 60.0);
     dcc.stop();
-    let longest = records(&dcc).iter().map(|record| record.target).max();
+    let longest = records(&dcc)
+        .iter()
+        .map(|record| record.decision.target)
+        .max();
 
     assert_eq!(slowest.last(), Some(&12), "50 ms at 240 Hz: {slowest:?}");
     assert_eq!(settled, 3, "50 ms at 60 Hz");

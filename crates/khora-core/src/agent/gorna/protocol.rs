@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-use super::{AgentId, StrategyId};
+use super::{written_price, AgentId, StrategyId};
 use crate::agent::Agent;
 use crate::lane::cost::PerDevice;
 
@@ -36,9 +36,10 @@ pub use super::why::{BindingConstraint, DecidedBy, Rejected, Why};
 pub struct Epoch(pub u64);
 
 /// Why the DCC opened an epoch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Trigger {
     /// The first round.
+    #[default]
     Initial,
     /// A heuristic reported pressure (thermal, battery, memory, …).
     Pressure,
@@ -73,7 +74,7 @@ pub struct Envelope {
 }
 
 /// The DCC's decision for an epoch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Allocation {
     /// The epoch the allocation opens.
     pub epoch: Epoch,
@@ -86,6 +87,7 @@ pub struct Allocation {
     /// The agents a policy limits to some rows.
     pub allowed: Vec<(AgentId, Vec<StrategyId>)>,
     /// The cutoff of the upgrade pass, for information only.
+    #[serde(with = "written_price")]
     pub price: Option<f32>,
     /// Whether a lower frame target can take something back.
     ///

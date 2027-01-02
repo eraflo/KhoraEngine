@@ -24,7 +24,6 @@ use super::admission::critical_paths;
 use super::cost_book::correct;
 use super::plan::Plan;
 use super::round::{Bid, Round};
-use super::units::each;
 
 /// The critical paths of a round, on each device.
 ///
@@ -88,5 +87,5 @@ pub(super) fn kept_cost(bid: &Bid) -> Cost {
 fn paths(round: &Round<'_>, bids: &[Bid], cost: impl Fn(&Bid) -> Cost) -> PerDevice<Duration> {
     let plans: Vec<Plan> = bids.iter().map(|bid| Plan::at(cost(bid))).collect();
     let bids: Vec<&Bid> = bids.iter().collect();
-    each(&critical_paths(round, &bids, &plans), Duration::from_micros)
+    critical_paths(round, &bids, &plans).map(Duration::from_micros)
 }

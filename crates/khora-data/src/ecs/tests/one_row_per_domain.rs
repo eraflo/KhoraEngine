@@ -343,7 +343,7 @@ fn lamps_made_every_way(world: &mut World) -> Vec<(&'static str, EntityId)> {
     let save =
         capture_save(&authored, AssetUUID::new(), &base, &NoStamps).expect("the game is saved");
     let resumed = compose(&base, &save, &NoStamps)
-        .and_then(|record| prepare_game(world, record))
+        .and_then(|record| prepare_game(world, &record))
         .expect("the game is read")
         .commit(world, Identity::Fresh);
     made.push(("a game save", loaded_lamp(world, &resumed.entities)));

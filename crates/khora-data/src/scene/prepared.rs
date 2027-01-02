@@ -21,15 +21,14 @@ use khora_core::ecs::entity::EntityId;
 use khora_core::ecs::{PersistentId, ReservationHold, ZoneId};
 
 use super::away::Away;
-use super::component_registration::{Kept, PendingComponent};
-use super::elsewhere::{Named, SheetNames};
+use super::component_registration::PendingComponent;
+use super::elsewhere::Named;
 use super::lands::{Lands, Part};
 use super::load_catalog::LoadCatalog;
 use super::record::LoadReport;
-use super::scene_record::SceneRecord;
 use crate::ecs::{
     ComponentKey, ComponentRegistry, LooseRows, RowsBuilder, RuntimeComponentDecl, SemanticDomain,
-    Sleepers, World,
+    World,
 };
 
 /// A record read and checked, its entities reserved, nothing added yet.
@@ -58,13 +57,6 @@ pub struct Prepared {
     pub(super) hold: ReservationHold,
     /// The generation of the catalogue the load was prepared against.
     pub(super) generation: u64,
-    /// What the load was read from, to prepare it again should the world's
-    /// components change before it commits.
-    ///
-    /// `None` for a load committed under the same borrow of the world it was
-    /// prepared with ([`apply`](super::apply::apply), an imprint), which nothing can
-    /// change in between, and for one [`without_source`](Self::without_source).
-    pub(super) source: Option<Source>,
     /// Whom it brings that came from a level they are away from, as that level had them.
     pub(super) away: Vec<Arc<Away>>,
     /// Those of other levels it brings for the first time, their holder being there.
@@ -106,7 +98,7 @@ impl Prepared {
     ///
     /// Each name says the same entity, those it wakes are asleep still, and no one else has
     /// the identity of a newcomer of another level, or of one it has wait.
-    /// A load that does not is prepared again as it commits.
+    /// A load that does not adds nothing as it commits.
     pub fn binds_as_now(&self, world: &World) -> bool {
         let are_asleep = self.woken.iter().all(|entity| world.is_asleep(*entity));
         let is_new = |id: &PersistentId| {
@@ -125,15 +117,6 @@ impl Prepared {
             && world.are_known_as(&self.named)
     }
 
-    /// Returns the load without what it was read from, which is let go of here, not where it lands.
-    ///
-    /// For a load prepared anew off the frame when the world changed: committed into a world
-    /// that did, it adds nothing.
-    pub fn without_source(mut self) -> Self {
-        self.source = None;
-        self
-    }
-
     /// Returns the load with its pages built, for the frame it lands in only to put them in.
     ///
     /// One that registers a declaration is built as it commits: `catalog` lacks the component.
@@ -147,38 +130,10 @@ impl Prepared {
         self
     }
 
-    /// Records what the load was read from, to prepare it again should its
-    /// world's components change before it commits.
-    pub(super) fn set_source(&mut self, source: Source) {
-        self.source = Some(source);
-    }
-
     /// Sets the declarations to register when the load commits.
     pub(super) fn set_register(&mut self, register: Vec<RuntimeComponentDecl>) {
         self.register = register;
     }
-}
-
-/// What a load was read from, shared rather than copied.
-#[derive(Clone)]
-pub(super) enum Source {
-    /// A record, kept as it keeps its components.
-    Record(Arc<SceneRecord>, Kept),
-    /// What a zone, or a whole game, is read from.
-    Zone(ZoneRead),
-}
-
-/// What a zone opens from, once its sheet is laid over its level; or a game, all its parts.
-#[derive(Clone)]
-pub(super) struct ZoneRead {
-    pub(super) record: Arc<SceneRecord>,
-    pub(super) kept: Kept,
-    /// Its entities asleep.
-    pub(super) sleepers: Option<Sleepers>,
-    /// Those of them, and of its level, that wait for one gone elsewhere.
-    pub(super) waiting: Vec<PersistentId>,
-    /// Whom its sheet names by a name of their own.
-    pub(super) names: SheetNames,
 }
 
 /// The components of a load's entities, their hierarchy included.

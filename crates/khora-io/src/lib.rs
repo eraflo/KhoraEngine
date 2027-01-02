@@ -30,6 +30,7 @@ pub mod scene_loads;
 pub mod script;
 pub mod serialization;
 pub mod systems;
+mod tickets;
 pub mod trust;
 pub mod user_dirs;
 pub mod zones;

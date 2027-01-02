@@ -18,7 +18,7 @@ Deep history lives in git and `docs/plans/`.
   checklist (`installer/lib/session.mjs`); `khora-ai.mjs measure` says what the work cost by role. `cargo mutants
   --in-diff` finds what no test watches, 8 mutants at a time (`skills/build-and-test`).
 - **Benches**: `cargo xtask bench` runs each on the last commit and on the working tree, seconds apart, and says what
-  moved; `--record <step>` keeps both in `benchmarks/measures.jsonl` (`xtask/src/bench/`; skill *build-and-test*, "Benches").
+  moved; `--record "<subject of the commit>"` keeps both in `benchmarks/measures.jsonl` (`xtask/src/bench/`; skill *build-and-test*, "Benches").
 - **The asset pipeline is closed** (G1–G6e, G8); G6f (previews) waits for the new editor, G7 (scripts as an
   asset kind) for Ergon's resumption. How to add a kind: `docs/src/how-to/add-an-asset-kind.md`.
 - **Next** (owner, 2026-12-24; `docs/src/roadmap.md`, *What comes next*): the bug batch and the ECS core (one
@@ -43,7 +43,12 @@ Deep history lives in git and `docs/plans/`.
   own equirect upload), #322/#323 (residency perf); a frame-time comparison of the named index on a heavy scene
   was not made. G5 closed #302, #307, #319, #320, #321, #324, #325.
 
-## Latest work (2027-01-01) — cleanup 9b
+## Latest work (2027-01-02) — the cleanup pass: one path instead of copies
+- **A load is prepared one way** (`LoadCatalog` and a hold); stale, it adds nothing (`NotLoaded`) and the hub prepares it again.
+- **Work filed by ticket** has one board (`khora-io/src/tickets.rs`); what a prepare read travels with its load (`ReadLoad`).
+- An agent is held once (`HeldAgent`), the arbiter's problem built once per round, the decision journal serialised from its real types.
+
+## Latest work (2027-01-01) — the cleanup pass: duplicates removed
 - **Gone**: the snapshot encoding of scenes (`FastestLoad`), the WAV decoder beside Symphonia's, a few duplicates.
 - **Kept though nothing calls them yet** (owner): the in-house physics pieces, the 2D types and the math helpers, the
   GPU contract's entries, growth planning and the per-link transfer cost in GORNA, the metrics registry.

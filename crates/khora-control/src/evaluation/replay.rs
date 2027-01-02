@@ -41,8 +41,8 @@ pub fn replay(trace: &DecisionTrace, arbiters: Arbiters) -> Replay {
     let mut same_as_recorded = 0;
     let mut previous: Option<&EpochRecord> = None;
     for record in &trace.epochs {
-        let continued =
-            previous.is_some_and(|previous| previous.allocation.envelopes == record.in_force);
+        let continued = previous
+            .is_some_and(|previous| previous.decision.allocation.envelopes == record.in_force);
         let held = if continued {
             lent.as_ref()
                 .map(|allocation| allocation.envelopes.as_slice())
@@ -58,16 +58,21 @@ pub fn replay(trace: &DecisionTrace, arbiters: Arbiters) -> Replay {
         // for the planned set that reads no book.
         let (corrections, caution) = match arbiters {
             Arbiters::PlannedOnQuotes => (&[][..], 0.0),
-            Arbiters::Planned => (record.corrections.as_slice(), record.planning.caution),
-            Arbiters::Greedy | Arbiters::GreedyExact => (record.corrections.as_slice(), 0.0),
+            Arbiters::Planned => (
+                record.decision.corrections.as_slice(),
+                record.decision.planning.caution,
+            ),
+            Arbiters::Greedy | Arbiters::GreedyExact => {
+                (record.decision.corrections.as_slice(), 0.0)
+            }
         };
         for bid in &mut bids {
             correct_bid(bid, corrections, caution);
         }
         let round = Round {
-            epoch: record.allocation.epoch,
+            epoch: record.decision.allocation.epoch,
             trigger: opened_by(record),
-            target: record.target,
+            target: record.decision.target,
             memory: record.memory,
             link_rate: PerLink::default(),
             waves: &record.waves,
@@ -76,7 +81,7 @@ pub fn replay(trace: &DecisionTrace, arbiters: Arbiters) -> Replay {
             // The planned arbiter plans as the round did; the others decide
             // the frame alone.
             planning: match arbiters {
-                Arbiters::Planned | Arbiters::PlannedOnQuotes => record.planning.clone(),
+                Arbiters::Planned | Arbiters::PlannedOnQuotes => record.decision.planning.clone(),
                 Arbiters::Greedy | Arbiters::GreedyExact => Planning::default(),
             },
         };
@@ -97,7 +102,7 @@ pub fn replay(trace: &DecisionTrace, arbiters: Arbiters) -> Replay {
             },
         );
         let time = started.elapsed();
-        if decision.allocation == record.allocation {
+        if decision.allocation == record.decision.allocation {
             same_as_recorded += 1;
         }
         lent = Some(decision.allocation.clone());
@@ -121,8 +126,8 @@ pub fn replay(trace: &DecisionTrace, arbiters: Arbiters) -> Replay {
 /// A journal keeps the trigger of what was lent: a `Safety` allocation naming
 /// a breach was a round opened otherwise whose floors did not fit.
 fn opened_by(record: &EpochRecord) -> Trigger {
-    match record.allocation.trigger {
-        Trigger::Safety if record.why.binding.is_some() => Trigger::Refresh,
+    match record.decision.allocation.trigger {
+        Trigger::Safety if record.decision.why.binding.is_some() => Trigger::Refresh,
         trigger => trigger,
     }
 }
@@ -156,7 +161,7 @@ fn bids(record: &EpochRecord, held: Option<&[(AgentId, Envelope)]>) -> Vec<Bid> 
             .find(|(id, _)| *id == agent)
             .map_or(AgentImportance::Important, |(_, importance)| *importance)
     };
-    let late = |agent: AgentId| record.allocation.late.contains(&agent);
+    let late = |agent: AgentId| record.decision.allocation.late.contains(&agent);
 
     let mut bids: Vec<Bid> = (record.offers.iter())
         .map(|offer| {
@@ -171,7 +176,7 @@ fn bids(record: &EpochRecord, held: Option<&[(AgentId, Envelope)]>) -> Vec<Bid> 
             }
         })
         .collect();
-    for &agent in &record.allocation.late {
+    for &agent in &record.decision.allocation.late {
         if record.offers.iter().any(|offer| offer.agent == agent) {
             continue;
         }
@@ -179,12 +184,12 @@ fn bids(record: &EpochRecord, held: Option<&[(AgentId, Envelope)]>) -> Vec<Bid> 
             bids.push(Bid {
                 offer: Offer {
                     agent,
-                    epoch: record.allocation.epoch,
+                    epoch: record.decision.allocation.epoch,
                     rows: Vec::new(),
                     floor: StrategyId::LowPower,
                     // The row it last ran: what the round corrected the
                     // envelope it keeps by.
-                    current: (record.corrections.iter())
+                    current: (record.decision.corrections.iter())
                         .find(|(named, _, _)| *named == agent)
                         .map_or(StrategyId::LowPower, |(_, row, _)| *row),
                     health: 1.0,
@@ -265,7 +270,7 @@ fn prediction_error(trace: &DecisionTrace) -> Option<f64> {
     for pair in trace.epochs.windows(2) {
         let (quoted, ran) = (&pair[0], &pair[1]);
         for report in &ran.reports {
-            if report.epoch != quoted.allocation.epoch {
+            if report.epoch != quoted.decision.allocation.epoch {
                 continue;
             }
             let measured = report.measured.cpu.as_secs_f64();
@@ -275,7 +280,7 @@ fn prediction_error(trace: &DecisionTrace) -> Option<f64> {
             if measured <= 0.0 {
                 continue;
             }
-            let factor = (quoted.corrections.iter())
+            let factor = (quoted.decision.corrections.iter())
                 .find(|(agent, row, _)| *agent == report.agent && *row == report.row)
                 .map_or(1.0, |(_, _, correction)| correction.factor);
             let predicted = factor * quote_us / 1_000_000.0;

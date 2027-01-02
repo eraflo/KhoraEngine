@@ -48,7 +48,7 @@ use khora_core::agent::gorna::protocol::{
     Allocation, CostBasis, Envelope, Epoch, FrameReport, Offer, OfferRequest, OfferRow, Report,
     Trigger,
 };
-use khora_core::agent::gorna::{AgentId, EpochRecord, StrategyId};
+use khora_core::agent::gorna::{AgentId, EpochDecision, EpochRecord, StrategyId};
 use khora_core::agent::Place;
 use khora_core::lane::cost::{Cost, PerDevice};
 use khora_core::telemetry::{MetricId, MetricValue};
@@ -83,7 +83,7 @@ fn recording(config: DccConfig) -> (DccService, Receiver<TelemetryEvent>) {
 fn epochs(dcc: &DccService) -> Vec<Allocation> {
     records(dcc)
         .into_iter()
-        .map(|record| record.allocation)
+        .map(|record| record.decision.allocation)
         .collect()
 }
 
@@ -96,24 +96,26 @@ fn records(dcc: &DccService) -> Vec<EpochRecord> {
 /// writes a trace to replay.
 fn record(allocation: Allocation) -> EpochRecord {
     EpochRecord {
-        allocation,
-        target: Duration::from_micros(16_667),
+        decision: EpochDecision {
+            allocation,
+            target: Duration::from_micros(16_667),
+            why: khora_core::agent::gorna::protocol::Why::default(),
+            corrections: Vec::new(),
+            planning: khora_core::agent::gorna::Planning::default(),
+            planned: Vec::new(),
+        },
         offers: Vec::new(),
         reports: Vec::new(),
         waves: Vec::new(),
         policies: Vec::new(),
         hints: Vec::new(),
         reasons: Vec::new(),
-        why: khora_core::agent::gorna::protocol::Why::default(),
         importance: Vec::new(),
-        corrections: Vec::new(),
         memory: PerDevice::default(),
         background: Vec::new(),
         at: Duration::ZERO,
         frames: khora_core::agent::gorna::FrameSummary::default(),
         in_force: Vec::new(),
-        planning: khora_core::agent::gorna::Planning::default(),
-        planned: Vec::new(),
     }
 }
 
@@ -553,7 +555,7 @@ fn reports_feed_the_cost_models_at_their_workload() {
     assert!(breached, "{:?}", epochs_of(&journaled));
     let breach = journaled
         .iter()
-        .find(|record| record.allocation.trigger == Trigger::ForecastBreach)
+        .find(|record| record.decision.allocation.trigger == Trigger::ForecastBreach)
         .expect("the breach epoch");
     assert!(
         !breach.reasons.is_empty(),
@@ -563,7 +565,10 @@ fn reports_feed_the_cost_models_at_their_workload() {
 
 /// The allocations of `records`, for a failure message.
 fn epochs_of(records: &[EpochRecord]) -> Vec<&Allocation> {
-    records.iter().map(|record| &record.allocation).collect()
+    records
+        .iter()
+        .map(|record| &record.decision.allocation)
+        .collect()
 }
 
 #[test]

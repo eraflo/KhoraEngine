@@ -29,8 +29,8 @@ use khora_core::lane::{LaneBus, OutputDeck, Reserve, Staging};
 use khora_core::sync::LockExt;
 use khora_core::{EngineContext, Runtime};
 
-use super::known::MetAgent;
 use super::panic_guard::run_guarded;
+use crate::held_agent::HeldAgent;
 use crate::worker_pool::WorkerPool;
 
 /// A run off the frame that ended, on its way back to its place.
@@ -78,18 +78,23 @@ impl Background {
         }
     }
 
-    /// Starts a run of each background family in `met` with `Take` mail and no run under way.
+    /// Starts a run of each background family in `agents` with `Take` mail and no run under way.
     ///
     /// The layer is checked out of its place for the run, so the place is never held
     /// across frames.
-    pub(super) fn start(&mut self, met: &[MetAgent], runtime: &Arc<Runtime>, bus: &Arc<LaneBus>) {
-        for (_, known) in met {
-            let id = &known.id;
-            if known.timing.phase != ExecutionPhase::BACKGROUND || self.running.contains(id) {
+    pub(super) fn start(
+        &mut self,
+        agents: &[Arc<HeldAgent>],
+        runtime: &Arc<Runtime>,
+        bus: &Arc<LaneBus>,
+    ) {
+        for held in agents {
+            let id = &held.id;
+            if held.timing.phase != ExecutionPhase::BACKGROUND || self.running.contains(id) {
                 continue;
             }
             let out = {
-                let mut place = known.place.lock_recovered();
+                let mut place = held.place.lock_recovered();
                 // Mail on a channel the installed layer takes: a take is
                 // declared as a write of its channel.
                 if !has_mail(*id, runtime, &place.contention().writes) {
@@ -103,7 +108,7 @@ impl Background {
             self.running.insert(*id);
             let (id, place, runtime, bus) = (
                 *id,
-                Arc::clone(&known.place),
+                Arc::clone(&held.place),
                 Arc::clone(runtime),
                 Arc::clone(bus),
             );
@@ -135,23 +140,28 @@ impl Background {
         }
     }
 
-    /// Starts the preparation waiting at each place in `met` with none under way.
+    /// Starts the preparation waiting at each place in `agents` with none under way.
     ///
     /// Each runs under its own contention while the installed layer keeps running;
     /// nothing waits for it.
-    pub(super) fn prepare(&mut self, met: &[MetAgent], runtime: &Arc<Runtime>, bus: &Arc<LaneBus>) {
-        for (_, known) in met {
-            let id = &known.id;
+    pub(super) fn prepare(
+        &mut self,
+        agents: &[Arc<HeldAgent>],
+        runtime: &Arc<Runtime>,
+        bus: &Arc<LaneBus>,
+    ) {
+        for held in agents {
+            let id = &held.id;
             if self.preparing.contains(id) {
                 continue;
             }
-            let Some(preparation) = known.place.lock_recovered().take_preparation() else {
+            let Some(preparation) = held.place.lock_recovered().take_preparation() else {
                 continue;
             };
             self.preparing.insert(*id);
             let (id, place, runtime, bus) = (
                 *id,
-                Arc::clone(&known.place),
+                Arc::clone(&held.place),
                 Arc::clone(runtime),
                 Arc::clone(bus),
             );

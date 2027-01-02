@@ -26,8 +26,9 @@ use super::project::Project;
 use super::values::{add_field, is_in, steps, value_at};
 use crate::scene::component_registration::{registration_named, ComponentRegistration};
 use crate::scene::declared::{plan, DeclaredLoad, DeclaredRecord};
+use crate::scene::declared_cells::AsTheyAre;
 use crate::scene::record::{Record, ReportEntry, ReportKind, SharedRecord, VariantPayload};
-use crate::scene::sheet::{Apart, Sheet};
+use crate::scene::sheet::Sheet;
 use crate::scene::{
     read_scene_file, write_scene_file, Away, CompactEncoding, LoadCatalog, SaveRecord, SceneRecord,
 };
@@ -227,8 +228,8 @@ impl Reader {
     /// Reads `component`; returns what that adapted.
     fn read(&self, component: &Record) -> Result<Vec<ReportEntry>, String> {
         let staged = match self {
-            Self::Rust(known) => (known.stage)(component, &mut Apart),
-            Self::Script(plan) => plan.stage_record(component, &mut Apart),
+            Self::Rust(known) => (known.stage)(component, &mut AsTheyAre),
+            Self::Script(plan) => plan.stage_record(component, &mut AsTheyAre),
         };
         let staged = staged.map_err(|error| error.to_string())?;
         Ok(staged.report)

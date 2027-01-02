@@ -66,9 +66,7 @@ impl ChangeFeed {
 
     /// Announces that the bytes of `uuid` changed.
     pub(in crate::asset) fn announce(&self, uuid: AssetUUID) {
-        let dropped = self.changes.dropped();
-        self.changes.send(AssetChanged(uuid));
-        if self.changes.dropped() != dropped {
+        if !self.changes.send(AssetChanged(uuid)) {
             self.lost.store(true, Ordering::Relaxed);
             self.all_unsure.store(true, Ordering::Relaxed);
         }

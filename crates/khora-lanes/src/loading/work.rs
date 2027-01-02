@@ -92,17 +92,6 @@ impl Waiting {
     }
 }
 
-/// Runs one unit's load, turning a panic into the message it carried.
-pub(super) fn catch_unit<R>(unit: impl FnOnce() -> R) -> Result<R, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(unit)).map_err(|panic| {
-        panic
-            .downcast_ref::<&str>()
-            .map(|why| (*why).to_owned())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "no message".to_owned())
-    })
-}
-
 /// Loads the units `taking` names from the front of each kind.
 ///
 /// Each result is staged under its lease. What it does not take stays in its

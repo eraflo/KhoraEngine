@@ -48,7 +48,7 @@ impl PlusGpu {
         device: &dyn GraphicsDevice,
         pipelines: &dyn PipelineSystem,
     ) -> Result<Self, RenderError> {
-        let mut resources = ForwardPlusGpuResources::build(device, pipelines)?;
+        let resources = ForwardPlusGpuResources::build(device, pipelines)?;
         let neutral = match NeutralBindings::build(device, LABEL) {
             Ok(neutral) => neutral,
             Err(error) => {

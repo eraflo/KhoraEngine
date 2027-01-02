@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! Components declared while the engine runs, in a load prepared off the frame: registered as
-//! it lands, laid out otherwise since it was read, or kept in another domain than the file's.
+//! it lands, laid out otherwise than in the file, or kept in another domain than the file's.
 
 use khora_core::script::ScriptValue;
 use khora_data::ecs::{
@@ -32,7 +32,7 @@ use super::*;
 /// Prepares `record` for `world` without it.
 fn prepared(world: &World, record: &SceneRecord) -> Prepared {
     let (catalog, hold) = (world.load_catalog(), world.hold_reservations());
-    prepare_with(&catalog, hold, record.clone()).expect("prepares")
+    prepare_with(&catalog, hold, record).expect("prepares")
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn relay_health(world: &mut World, fields: Vec<PackedField>) {
 }
 
 #[test]
-fn a_load_whose_components_changed_since_lands_against_them() {
+fn a_load_lands_in_a_component_laid_out_otherwise() {
     let source = declared_world();
     let record = capture_world(&source.world).expect("captures");
     let mut expected = World::new();
@@ -87,8 +87,8 @@ fn a_load_whose_components_changed_since_lands_against_them() {
     let mut world = World::new();
     declare_both(&mut world);
     let there = world.spawn((Transform::identity(), Name::new("there")));
-    let load = prepared(&world, &record);
     relay_health(&mut world, relaid_health());
+    let load = prepared(&world, &record);
     let applied = load.commit(&mut world, Identity::Keep);
 
     assert_eq!(applied.report, reported.report, "what was adapted is said");
@@ -124,16 +124,13 @@ fn loads_whose_components_changed_since_lose_no_id() {
             health_fields()
         };
         relay_health(&mut world, fields);
-        let applied = load.commit(&mut world, Identity::Keep);
-        assert_eq!(applied.entities.len(), 4, "round {round}");
-        assert_eq!(world.entity_count(), 4, "round {round}");
-        for (_, entity) in applied.entities {
-            assert!(world.despawn(entity), "round {round}");
-        }
+        let refused = load.commit(&mut world, Identity::Keep);
+        assert_eq!(refused.entities, [], "round {round}");
+        assert_eq!(world.entity_count(), 0, "round {round}");
         world.release_unspent();
     }
     let next = world.spawn(Transform::identity());
-    assert!(next.index < 16, "two hundred landed, then {next:?}");
+    assert!(next.index < 16, "two hundred were refused, then {next:?}");
 }
 
 /// Among other components of either domain, or alone.

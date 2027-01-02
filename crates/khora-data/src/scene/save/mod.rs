@@ -19,14 +19,13 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use khora_core::asset::AssetUUID;
 use khora_core::ecs::PersistentId;
 use khora_core::scene::{SceneFile, SAVE_MAGIC_BYTES};
 use serde::{Deserialize, Serialize};
 
-use super::apply::{prepare_kept_with, prepare_shared, LoadFailure, Prepared};
+use super::apply::{prepare_given, readings, LoadFailure, Prepared};
 use super::capture::SaveError;
 use super::component_registration::Kept;
 use super::declared::declarations_of;
@@ -37,8 +36,10 @@ use super::entity_refs::{named_outside, with_named};
 use super::file::{check_save_format, encoding_of, file_with, SceneFileReadError};
 use super::record::ReportEntry;
 use super::scene_record::{ImprintRecord, SceneRecord};
+use super::session_only_read::SessionOnlyRead;
 use super::sheet::{Digest, Sheet, WorldSide};
 use super::stamp::{collapse_reporting, expand_reporting, StampSource};
+use super::ties::Ties;
 use crate::ecs::World;
 
 mod game_zones;
@@ -53,7 +54,7 @@ mod writing;
 mod written_sheet;
 pub use game_zones::{GameZones, OpenZone};
 pub(super) use ground::{digest_under, wake_bodies, Ground};
-pub use opening::{prepare_save_with, GameToOpen, SaveOpenError};
+pub use opening::{prepare_save_with, GameToOpen, SceneLoadError};
 use outline::outlines;
 pub use outline::Outline;
 pub(crate) use read::scene_as_read;
@@ -294,23 +295,11 @@ pub(super) fn unfolded<'s>(
 ///
 /// # Errors
 /// As [`prepare`](super::prepare).
-pub fn prepare_game(
-    world: &mut World,
-    record: impl Into<Arc<SceneRecord>>,
-) -> Result<Prepared, LoadFailure> {
-    prepare_shared(world, record.into(), Kept::Game)
-}
-
-/// Does [`prepare_game`] without the world, reading `catalog` and reserving ids into `hold`.
-///
-/// # Errors
-/// As [`prepare`](super::prepare).
-pub fn prepare_game_with(
-    catalog: &crate::scene::LoadCatalog,
-    hold: khora_core::ecs::ReservationHold,
-    record: impl Into<Arc<SceneRecord>>,
-) -> Result<Prepared, LoadFailure> {
-    Ok(prepare_kept_with(catalog, hold, record.into(), Kept::Game)?.built(catalog))
+pub fn prepare_game(world: &mut World, record: &SceneRecord) -> Result<Prepared, LoadFailure> {
+    let (catalog, hold) = readings(world, record.entities.len());
+    let (ties, refused) = (Ties::default(), SessionOnlyRead::Refused);
+    let prepared = prepare_given(&catalog, hold, record, Kept::Game, ties, refused)?;
+    Ok(prepared.built(&catalog))
 }
 
 /// Returns `save` written with `encoding` behind a save header.

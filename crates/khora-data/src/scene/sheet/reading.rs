@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 
 use khora_core::ecs::PersistentId;
 
-use super::compose::{about, Apart};
+use super::compose::about;
 use super::leaf_path::LeafPath;
 use super::leaves::leaf_mut;
 use super::names_today::{today_of, Today};
@@ -31,6 +31,7 @@ use crate::scene::asset_kinds::read_as;
 use crate::scene::component_registration::{registration_named, Kept};
 use crate::scene::declared::DeclaredRecord;
 use crate::scene::declared_cells::conform;
+use crate::scene::declared_cells::AsTheyAre;
 use crate::scene::entity_refs::with_named;
 use crate::scene::pages::OwnedComponents;
 use crate::scene::pages::{component, components_of, Components, Pages};
@@ -394,7 +395,7 @@ fn of_no_variant(
             if let Some(leaf) = leaf_mut(&mut whole, &column.path) {
                 *leaf = value.clone();
             }
-            let read = (registration.stage)(&whole, &mut Apart);
+            let read = (registration.stage)(&whole, &mut AsTheyAre);
             if read.is_err_and(|error| error.is_of_no_variant()) {
                 gone.insert((at, *id));
             }

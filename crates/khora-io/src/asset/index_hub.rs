@@ -16,16 +16,17 @@
 //!
 //! See the book: concepts/the-frame.md, "Startup, once".
 
-use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use khora_core::asset::{AssetIndexing, IndexKind, IndexRequest, IndexTicket, IndexedAssets};
 use khora_core::event::{Channel, WhenFull};
 use khora_core::lane::Lease;
 use khora_core::sync::LockExt;
+use khora_core::util::panics::caught;
 use khora_core::Runtime;
+
+use crate::tickets::TicketBoard;
 
 /// What an index filed off the frame came to: landed, or why not.
 pub type IndexOutcome = Result<(), String>;
@@ -39,11 +40,7 @@ const INDEX_BACKLOG: usize = 64;
 /// lands each index. Its locks are leaves.
 pub struct IndexHub {
     requests: Channel<IndexRequest>,
-    next: AtomicU64,
-    /// Moves when an `Open` is filed: an index filed before it is for a
-    /// project replaced since.
-    opened: Arc<AtomicU64>,
-    tickets: Mutex<IndexTickets>,
+    tickets: Arc<TicketBoard<IndexTicket, (), IndexOutcome>>,
     /// The run's refusals and the open project's trust, which indexing reads files through.
     ///
     /// `None` until both are installed: a test's index reads files as a
@@ -55,9 +52,7 @@ impl IndexHub {
     fn new() -> Self {
         Self {
             requests: Channel::bounded(INDEX_BACKLOG, WhenFull::Reject),
-            next: AtomicU64::new(1),
-            opened: Arc::new(AtomicU64::new(0)),
-            tickets: Mutex::new(IndexTickets::default()),
+            tickets: Arc::new(TicketBoard::new(IndexTicket)),
             through: Mutex::new(None),
         }
     }
@@ -67,47 +62,33 @@ impl IndexHub {
     /// An `Open` supersedes the project: every index filed before it and still in
     /// flight lands an error at once, and its result is turned down at the boundary.
     pub fn file(&self, project_root: impl Into<PathBuf>, kind: IndexKind) -> IndexTicket {
-        let ticket = IndexTicket(self.next.fetch_add(1, Ordering::Relaxed));
-        let mut tickets = self.tickets.lock_recovered();
-        let generation = match kind {
-            IndexKind::Open => {
-                let replaced = std::mem::take(&mut tickets.pending);
-                for earlier in replaced.into_keys() {
-                    tickets
-                        .landed
-                        .insert(earlier, Err("superseded by another project".to_owned()));
-                }
-                self.opened.fetch_add(1, Ordering::AcqRel) + 1
-            }
-            IndexKind::Reindex => self.opened.load(Ordering::Acquire),
+        let ticket = match kind {
+            IndexKind::Open => self
+                .tickets
+                .take_up_alone((), || Err("superseded by another project".to_owned())),
+            IndexKind::Reindex => self.tickets.take_up(()),
         };
-        let dropped = self.requests.dropped();
-        self.requests.send(IndexRequest {
+        let request = IndexRequest {
             ticket,
             project_root: project_root.into(),
             kind,
+        };
+        self.tickets.send(ticket, &self.requests, request, || {
+            Err(format!(
+                "{INDEX_BACKLOG} indexes already wait to be built; this one was refused"
+            ))
         });
-        if self.requests.dropped() > dropped {
-            tickets.landed.insert(
-                ticket,
-                Err(format!(
-                    "{INDEX_BACKLOG} indexes already wait to be built; this one was refused"
-                )),
-            );
-        } else {
-            tickets.pending.insert(ticket, generation);
-        }
         ticket
     }
 
     /// Takes the outcome of the index filed as `ticket`; `None` while in flight, and once taken.
     pub fn take_outcome(&self, ticket: IndexTicket) -> Option<IndexOutcome> {
-        self.tickets.lock_recovered().landed.remove(&ticket)
+        self.tickets.take_outcome(ticket)
     }
 
     /// Returns whether the index filed as `ticket` is still in flight.
     pub fn is_pending(&self, ticket: IndexTicket) -> bool {
-        self.tickets.lock_recovered().pending.contains_key(&ticket)
+        self.tickets.is_pending(ticket)
     }
 
     /// Builds each later project index through a guard reporting to `refusals`.
@@ -126,39 +107,19 @@ impl IndexHub {
     ///
     /// A ticket superseded by an `Open` meanwhile keeps the outcome it landed with.
     pub(crate) fn land(&self, ticket: IndexTicket, outcome: IndexOutcome) {
-        let mut tickets = self.tickets.lock_recovered();
-        if tickets.pending.remove(&ticket).is_some() {
-            tickets.landed.insert(ticket, outcome);
-        }
+        self.tickets.land(ticket, outcome);
     }
 }
 
 impl AssetIndexing for IndexHub {
     fn index_leased(&self, request: &IndexRequest) -> (IndexedAssets, Option<Lease>) {
-        // Built for the project generation it was filed under: an `Open`
-        // filed since turns it down at the boundary.
-        let filed_under = self
-            .tickets
-            .lock_recovered()
-            .pending
-            .get(&request.ticket)
-            .copied()
-            .unwrap_or(u64::MAX);
-        let opened = Arc::clone(&self.opened);
-        let lease = Lease::new(move || opened.load(Ordering::Acquire) == filed_under);
+        // An `Open` filed since took it out of flight: it is turned down at the boundary.
+        let (tickets, ticket) = (Arc::clone(&self.tickets), request.ticket);
+        let lease = Lease::new(move || tickets.is_pending(ticket));
         // A walk or a lister that panics fails this index alone.
         let through = self.through.lock_recovered().clone();
-        let index = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            build_index(&request.project_root, through)
-        }))
-        .unwrap_or_else(|panic| {
-            let why = panic
-                .downcast_ref::<&str>()
-                .map(|why| (*why).to_owned())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "no message".to_owned());
-            Err(format!("indexing the project panicked: {why}"))
-        });
+        let index = caught(|| build_index(&request.project_root, through))
+            .unwrap_or_else(|why| Err(format!("indexing the project panicked: {why}")));
         let indexed = IndexedAssets {
             ticket: request.ticket,
             kind: request.kind,
@@ -191,14 +152,6 @@ pub fn install_indexing(runtime: &mut Runtime) {
     let indexing: Arc<dyn AssetIndexing> = Arc::clone(&hub) as Arc<dyn AssetIndexing>;
     runtime.resources.insert(indexing);
     runtime.resources.insert(hub);
-}
-
-/// The tickets filed and not landed, each with the project generation it was
-/// filed under, and the outcomes landed and not taken.
-#[derive(Default)]
-struct IndexTickets {
-    pending: BTreeMap<IndexTicket, u64>,
-    landed: HashMap<IndexTicket, IndexOutcome>,
 }
 
 /// The run's refusals and the trust of the project open.

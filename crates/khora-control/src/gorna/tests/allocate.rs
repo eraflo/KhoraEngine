@@ -33,7 +33,7 @@ fn allocate(
     context: &DccContext,
     latency_ms: f32,
     trigger: Trigger,
-    agents: &[Arc<Mutex<dyn Agent>>],
+    agents: &[Arc<HeldAgent>],
 ) -> Allocation {
     Ask {
         context: context.clone(),
@@ -195,7 +195,7 @@ fn a_throttled_frame_shrinks_the_envelopes() {
 /// once the scheduler runs them in one wave they cost 6 ms, and they do.
 #[test]
 fn concurrent_agents_share_the_frame_by_their_slowest_member() {
-    let two = || -> Vec<Arc<Mutex<dyn Agent>>> {
+    let two = || -> Vec<Arc<HeldAgent>> {
         vec![
             shared(Bidder::single("renderer", 6_000)).1,
             shared(Bidder::single("physics", 6_000)).1,
@@ -850,14 +850,14 @@ fn a_busy_agents_envelope_is_corrected_by_the_row_it_last_said_it_runs() {
     ask.run(&mut arbitrator, &agents);
 
     let mut replayed = super::decision::a_recorded_epoch();
-    replayed.corrections.clear();
+    replayed.decision.corrections.clear();
     for between in [None, Some(replayed)] {
         if let Some(record) = &between {
             arbitrator.reissue(record);
         }
         while_busy(&ash, || ask.run(&mut arbitrator, &agents));
 
-        let corrections = arbitrator.corrections();
+        let corrections = &decided(&arbitrator).corrections;
         assert_eq!(corrections.len(), 1, "{corrections:?}");
         let (agent, runs, correction) = corrections[0];
         assert_eq!((agent, runs), (ash_id, Balanced));

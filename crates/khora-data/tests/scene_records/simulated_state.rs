@@ -31,7 +31,7 @@ fn save_and_load(playing: &World, level: &SceneRecord) -> World {
         .unwrap_or_else(|error| panic!("the game does not save: {error}"));
     let mut loaded = World::new();
     compose(level, &save, &NoStamps)
-        .and_then(|record| prepare_game(&mut loaded, record))
+        .and_then(|record| prepare_game(&mut loaded, &record))
         .unwrap_or_else(|error| panic!("the game does not load: {error}"))
         .commit(&mut loaded, Identity::Keep);
     loaded

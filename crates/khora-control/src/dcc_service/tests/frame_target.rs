@@ -55,7 +55,7 @@ fn next_round(dcc: &DccService, count: usize) -> Option<(Duration, Trigger)> {
     wait_for(3, || records(dcc).len() > count);
     records(dcc)
         .get(count)
-        .map(|record| (record.target, record.allocation.trigger))
+        .map(|record| (record.decision.target, record.decision.allocation.trigger))
 }
 
 /// **Moving to another display opens a round.**

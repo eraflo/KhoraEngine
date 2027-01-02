@@ -15,20 +15,21 @@ governor, adaptation modes, and the scheduler that lends envelopes and runs each
   epoch `governing.rs`, the cost models `forecast.rs`); situational `DccContext`
   `crates/khora-control/src/dcc_context.rs`.
 - GORNA round: `crates/khora-control/src/gorna/` — `mod.rs` (`GornaArbitrator::allocate`, `reissue` for
-  replay), `decided.rs` (the decision in force), `heard.rs` (what the last live round read), `round_request.rs` (all a round is asked: nothing of it stays for the next), `policies.rs` (the
+  replay), `decided.rs` (the decision in force, by the id of each agent), `heard.rs` (what the last live round read), `round_request.rs` (all a round is asked: nothing of it stays for the next), `policies.rs` (the
   developer's modes and hints), `decide.rs`, `admission.rs` (the floors), `plan.rs`, `share.rs` (the slack, policies as envelope
   shapes), `units.rs`, `in_quotes.rs`, `cost_book.rs` (learnt corrections, profiles across runs).
 - Arbiter: `crates/khora-control/src/gorna/arbiter/` — `Proposer`s (`greedy.rs` the Q-RAM pass, `exact.rs`
-  a branch-and-bound under a node budget), `shield.rs` (refuses a plan that breaks a frame constraint or a
+  a branch-and-bound under a node budget), `problem.rs` (what a round poses to them all, built once), `shield.rs` (refuses a plan that breaks a frame constraint or a
   policy), `mod.rs` (`Decision`: the best plan the shield kept).
 - Frame governor: `crates/khora-control/src/governor/mod.rs`; the frame time is the host's `FrameReport`,
   measured by `khora-sdk`'s frame clock.
 - Frame time aimed for: `crates/khora-control/src/frame_target/` — `Cadence` (whole periods of the display:
   the slowest of the app's `FrameTarget`, heat, battery, the machine), `MachinePace` (the machine's part).
+- An agent is held once, with its name, timing and place (`crates/khora-control/src/held_agent.rs`, in the registry):
+  the scheduler and the rounds name it without its lock.
 - Scheduler: `crates/khora-control/src/scheduler/` — `clocks.rs` (the real, game and fixed clocks, given the
   time of each frame), `buffers.rs` (the deck and bus reused between frames), `lending.rs` (`lend_allocation` at the frame start),
-  `layers.rs` (`swap_layers`, `wake_agents`), `known.rs` (each agent's place cached: a quiet frame locks no
-  agent), `execution.rs` + `waves.rs` (waves split on contention), `background.rs` (the `BACKGROUND` pool).
+  `layers.rs` (`swap_layers`, `wake_agents`), `roster.rs` (who runs, in which order), `execution.rs` + `waves.rs` (waves split on contention), `background.rs` (the `BACKGROUND` pool).
 - Places and layers: `crates/khora-core/src/agent/layer/` (`Place`, `Layer`, `Wake`, `KEEP_EPOCHS`);
   `LaneAgent`'s side `crates/khora-agents/src/lane_agent/{choice,quotes,layer,wake}.rs`.
 

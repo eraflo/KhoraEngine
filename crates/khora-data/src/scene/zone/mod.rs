@@ -19,15 +19,17 @@ mod level_source;
 mod opening;
 mod sheet;
 mod unnamed;
+mod zone_read;
 
 pub(super) use level::{kept, traveller_in, travellers_of, ZoneLevel, TRAVELLER};
 pub(super) use level_source::read_level;
 pub use level_source::{LevelSource, NoLevels};
-pub(super) use opening::{joined, prepare_among, unanswered};
+pub(super) use opening::{joined, unanswered};
 pub use opening::{prepare_zone_with, ZoneOpening};
 pub(super) use sheet::{said, write_zone};
 pub use sheet::{ZoneSheet, ZoneSheetRequest};
 pub use unnamed::SleepSweep;
+pub(super) use zone_read::ZoneRead;
 
 #[cfg(test)]
 mod tests;

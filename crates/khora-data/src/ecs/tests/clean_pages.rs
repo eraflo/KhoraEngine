@@ -559,14 +559,14 @@ pub(super) fn scene_step(world: &mut World, declared: ComponentKey, rng: &mut Rn
         11 if live.len() < 40 => {
             // The world moves on between the load's preparation and its commit.
             let scene = capture_world(world).expect("the world is captured");
-            let load = prepare(world, scene).expect("the load is prepared");
+            let load = prepare(world, &scene).expect("the load is prepared");
             world.despawn(entity);
             load.commit(world, Identity::Keep);
             "commit a load"
         }
         12 => {
             let scene = capture_world(world).expect("the world is captured");
-            let load = prepare(world, scene).expect("the load is prepared");
+            let load = prepare(world, &scene).expect("the load is prepared");
             load.abandon(world);
             "abandon a load"
         }

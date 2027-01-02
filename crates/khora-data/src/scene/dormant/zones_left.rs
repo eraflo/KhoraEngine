@@ -31,8 +31,8 @@ use crate::scene::save::{unfolded, write_save_file};
 use crate::scene::sheet::PARENT;
 use crate::scene::zone::travellers_of;
 use crate::scene::{
-    read_save_file, LoadFailure, SaveFile, SaveOpenError, SaveRecord, SceneFileReadError, SheetKey,
-    StampSource,
+    read_save_file, LoadFailure, SaveFile, SaveRecord, SceneFileReadError, SceneLoadError,
+    SheetKey, StampSource,
 };
 
 /// Returns `save` with each open zone whose level `is_missing` left, and tells each.
@@ -47,7 +47,7 @@ pub(in crate::scene) fn without_levels<'s>(
     save: &'s SaveFile,
     is_missing: impl Fn(AssetUUID) -> bool,
     stamps: &dyn StampSource,
-) -> Result<(Cow<'s, SaveFile>, Vec<ReportEntry>), SaveOpenError> {
+) -> Result<(Cow<'s, SaveFile>, Vec<ReportEntry>), SceneLoadError> {
     let mut left = Cow::Borrowed(save);
     let mut report = Vec::new();
     for (at, saved) in save.zones.iter().enumerate() {
@@ -161,10 +161,10 @@ fn let_off(
 pub(in crate::scene) fn sheet_of(
     save: &SaveFile,
     key: SheetKey,
-) -> Result<SaveRecord, SaveOpenError> {
-    let damaged = SaveOpenError::Read(SceneFileReadError::Damaged(Some(key)));
+) -> Result<SaveRecord, SceneLoadError> {
+    let damaged = SceneLoadError::Read(SceneFileReadError::Damaged(Some(key)));
     let sheet = save.sheet(key).ok_or(damaged)?;
-    read_save_file(sheet).map_err(SaveOpenError::Read)
+    read_save_file(sheet).map_err(SceneLoadError::Read)
 }
 
 /// Has the sheet of `save` that `key` names say `sheet`, in the encoding it had.
@@ -172,11 +172,11 @@ pub(in crate::scene) fn rewrite(
     save: &mut SaveFile,
     key: SheetKey,
     sheet: &SaveRecord,
-) -> Result<(), SaveOpenError> {
+) -> Result<(), SceneLoadError> {
     let encoding = save.sheet(key).map(encoding_of).unwrap_or_default();
     let named = encoding_named(&encoding);
     let unknown = SceneFileReadError::UnknownEncoding(encoding);
-    let encoding = named.ok_or(SaveOpenError::Read(unknown))?;
+    let encoding = named.ok_or(SceneLoadError::Read(unknown))?;
     let written = write_save_file(sheet, encoding);
     let written = written.map_err(|error| LoadFailure::new(error.0))?;
     save.set_sheet(key, written);

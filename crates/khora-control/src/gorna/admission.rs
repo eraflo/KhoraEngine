@@ -195,24 +195,16 @@ pub(crate) fn critical_paths(round: &Round<'_>, bids: &[&Bid], plans: &[Plan]) -
             }
         }
     }
-    for wave in waves {
-        for device in Device::ALL {
-            let sum = device.get_mut(&mut alone);
-            *sum = sum.saturating_add(device.get(&wave));
-        }
-    }
-    alone
+    waves
+        .iter()
+        .fold(alone, |sum, wave| sum.with(wave, u64::saturating_add))
 }
 
 /// Returns the memory the plans hold on each device.
 pub(super) fn held(bids: &[&Bid], plans: &[Plan]) -> PerDevice<u64> {
-    let mut held = PerDevice::<u64>::default();
-    for (bid, plan) in bids.iter().zip(plans) {
+    let each = bids.iter().zip(plans);
+    each.fold(PerDevice::default(), |held: PerDevice<u64>, (bid, plan)| {
         let (_, memory, _) = plan.asks(&bid.offer.rows);
-        for device in Device::ALL {
-            let sum = device.get_mut(&mut held);
-            *sum = sum.saturating_add(device.get(&memory));
-        }
-    }
-    held
+        held.with(&memory, u64::saturating_add)
+    })
 }

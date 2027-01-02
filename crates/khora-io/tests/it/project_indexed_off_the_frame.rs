@@ -27,7 +27,7 @@
 //! and only it.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard};
 
 use khora_core::asset::font::Font;
 use khora_core::asset::{
@@ -47,6 +47,9 @@ use super::assets_requested_off_the_frame::data_system;
 
 /// How many frames [`Engine::settle`] runs before it calls the index stuck.
 const SETTLE_FRAMES: usize = 8;
+
+/// How many times two threads open a project at the same moment.
+const OPENS_AT_ONCE: usize = 20_000;
 
 // ─── A lister that panics ───────────────────────────────────────────────────
 
@@ -362,6 +365,29 @@ fn a_project_replaced_since_filing_lands_nothing() {
         "A's ticket is no longer in flight"
     );
     assert!(hub.is_pending(open_b), "B's waits for the boundary");
+}
+
+/// **Of two projects opened at once, one is left.** An `Open` supersedes
+/// every index filed before it, whichever thread filed it: two threads that
+/// open A and B at the same moment leave one of them in flight, and the
+/// other's ticket says it was superseded.
+#[test]
+fn two_projects_opened_at_once_leave_one_in_flight() {
+    for attempt in 0..OPENS_AT_ONCE {
+        let hub = Engine::new().hub();
+        let start = Barrier::new(2);
+        let open = |root: &'static str| {
+            start.wait();
+            hub.file(root, IndexKind::Open)
+        };
+        let tickets = std::thread::scope(|scope| {
+            let (a, b) = (scope.spawn(|| open("a")), scope.spawn(|| open("b")));
+            [a, b].map(|opened| opened.join().expect("the open is filed"))
+        });
+
+        let in_flight = tickets.iter().filter(|one| hub.is_pending(**one)).count();
+        assert_eq!(in_flight, 1, "attempt {attempt}: one project stands");
+    }
 }
 
 /// **A reindex filed after an open leaves the open standing**: only an

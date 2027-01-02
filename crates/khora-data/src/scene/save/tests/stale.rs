@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A game read, then landed in a world whose components changed since: prepared again, or not.
+//! A game read, then landed in its world as it was, or whose components changed since.
 
 use khora_core::script::ScriptValue;
 
@@ -96,26 +96,19 @@ fn aiming() -> SceneFile {
     file
 }
 
-/// **A game whose world's components changed since it was read lands as it would have**, each
+/// **A game lands whole, whether its world knew its scripts' components or not**, each
 /// part in its zone, and what names an entity of a zone left finds it once that zone opens.
 #[test]
-fn a_game_read_before_the_components_changed_lands_whole() {
+fn a_game_lands_whole_in_a_world_that_knows_its_components_or_not() {
     let save = aiming();
-    for (is_known, changes) in [(false, 0), (false, 1), (true, 0), (true, 1), (false, 2)] {
-        let context = format!("`Aim` known: {is_known}, {changes} changes");
+    for is_known in [false, true] {
+        let context = format!("`Aim` known: {is_known}");
         let mut world = World::new();
         if is_known {
             declare_aim(&mut world);
         }
         let (prepared, said, zones) = prepare(&mut world, &save).expect("it reads");
         assert_eq!(said, []);
-        for n in 0..changes {
-            let name = ["Aim", "Charge"][(n + usize::from(is_known)) % 2];
-            match name {
-                "Aim" => declare_aim(&mut world),
-                name => declare(&mut world, name, FieldKind::Int, ScriptValue::Int(0)),
-            }
-        }
 
         land(prepared, &mut world);
 
@@ -146,9 +139,10 @@ fn a_game_read_before_the_components_changed_lands_whole() {
     }
 }
 
-/// **A game that cannot be prepared again lands nothing and keeps no id**: no one sleeps for it.
+/// **A game whose world's components changed since it was read lands nothing and keeps no id**:
+/// no one sleeps for it.
 #[test]
-fn a_game_that_cannot_be_prepared_again_lands_nothing() {
+fn a_game_read_before_the_components_changed_lands_nothing() {
     let save = aiming();
     let mut world = World::new();
     for n in 0..3 {
@@ -156,7 +150,7 @@ fn a_game_that_cannot_be_prepared_again_lands_nothing() {
         let name = format!("Charge {n}");
         declare(&mut world, &name, FieldKind::Int, ScriptValue::Int(0));
 
-        let applied = prepared.without_source().commit(&mut world, Identity::Keep);
+        let applied = prepared.commit(&mut world, Identity::Keep);
 
         assert_eq!(applied.entities, []);
         let kinds: Vec<_> = applied.report.entries.iter().map(|one| &one.kind).collect();

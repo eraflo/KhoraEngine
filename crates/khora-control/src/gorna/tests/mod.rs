@@ -14,7 +14,7 @@
 
 //! The tests of GORNA as a protocol, one module per concern, around a fake
 //! agent, [`Bidder`], that speaks it (`offer`, `apply`, `report`). What the
-//! arbitrator keeps between rounds is in `decision.rs` and `known_agents.rs`.
+//! arbitrator keeps between rounds is in `decision.rs`.
 
 mod allocate;
 mod arbiter;
@@ -23,7 +23,6 @@ mod decide;
 mod decision;
 mod exact;
 mod importance;
-mod known_agents;
 mod planning;
 mod policies;
 mod round_paths;
@@ -33,6 +32,9 @@ mod unpriced;
 use super::*;
 use crate::analysis::AnalysisReport;
 use crate::dcc_context::DccContext;
+use crate::gorna::arbiter::problem::{grown, Problem};
+use crate::gorna::arbiter::{Exact, Proposal, Proposer, Refusal, Shield};
+use crate::gorna::decide::Plan;
 use khora_core::agent::gorna::protocol::{
     CostBasis, Envelope, Epoch, Offer, OfferRequest, OfferRow, Report, Trigger,
 };
@@ -142,10 +144,48 @@ fn fits(cost: &Cost, envelope: &Envelope) -> bool {
 }
 
 /// Shares one agent between the test, which reads it, and the arbitrator.
-fn shared<A: Agent + 'static>(agent: A) -> (Arc<Mutex<A>>, Arc<Mutex<dyn Agent>>) {
+fn shared<A: Agent + 'static>(agent: A) -> (Arc<Mutex<A>>, Arc<HeldAgent>) {
     let typed = Arc::new(Mutex::new(agent));
-    let erased: Arc<Mutex<dyn Agent>> = typed.clone();
-    (typed, erased)
+    let held = Arc::new(HeldAgent::new(typed.clone()));
+    (typed, held)
+}
+
+/// What `read` says of the problem `round` plans for `bids`, admitted at `base`.
+fn posed<T>(
+    round: &Round<'_>,
+    bids: &[&Bid],
+    base: &[Plan],
+    read: impl FnOnce(&Problem<'_>) -> T,
+) -> T {
+    let grown = grown(round, bids, base);
+    read(&Problem::of(round, &grown, base))
+}
+
+/// What the shield says of `proposal` for that problem.
+fn checked(
+    round: &Round<'_>,
+    bids: &[&Bid],
+    base: &[Plan],
+    proposal: &Proposal,
+) -> Result<(), Refusal> {
+    posed(round, bids, base, |problem| {
+        Shield::check(problem, proposal)
+    })
+}
+
+/// What `proposer` plans for that problem.
+fn proposed(proposer: &impl Proposer, round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> Proposal {
+    posed(round, bids, base, |problem| proposer.propose(problem))
+}
+
+/// What `exact` finds for that problem, and the nodes it visits.
+fn searched(exact: &Exact, round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> (Proposal, u32) {
+    posed(round, bids, base, |problem| exact.search(problem))
+}
+
+/// What `arbitrator`'s last round decided.
+fn decided(arbitrator: &GornaArbitrator) -> &EpochDecision {
+    arbitrator.decision().expect("a round ran")
 }
 
 /// A frame of `latency_ms` and nothing to report.
@@ -217,11 +257,7 @@ impl Ask {
     }
 
     /// Runs the round over `agents`.
-    fn run(
-        &self,
-        arbitrator: &mut GornaArbitrator,
-        agents: &[Arc<Mutex<dyn Agent>>],
-    ) -> Allocation {
+    fn run(&self, arbitrator: &mut GornaArbitrator, agents: &[Arc<HeldAgent>]) -> Allocation {
         arbitrator.allocate(&RoundRequest {
             context: &self.context,
             report: &self.report,
@@ -280,9 +316,9 @@ fn teach(
 ///
 /// A round decides and lends nothing itself; the tests of what an agent makes
 /// of its envelope lend it here.
-fn lend(allocation: &Allocation, agents: &[Arc<Mutex<dyn Agent>>]) {
+fn lend(allocation: &Allocation, agents: &[Arc<HeldAgent>]) {
     for agent in agents {
-        let mut agent = agent.lock().expect("the agent lock");
+        let mut agent = agent.agent.lock().expect("the agent lock");
         let id = agent.id();
         let Some((_, envelope)) = allocation.envelopes.iter().find(|(named, _)| *named == id)
         else {

@@ -370,7 +370,7 @@ fn a_mesh_made_in_code_gives_the_level_its_own_back() {
             .expect("the game composes");
         assert_eq!(report, [], "nothing to say of it at the load");
         let mut loaded = World::new();
-        khora_data::scene::prepare_game(&mut loaded, composed)
+        khora_data::scene::prepare_game(&mut loaded, &composed)
             .expect("the game prepares")
             .commit(&mut loaded, Identity::Keep);
         let hero = loaded.entity_with_id(hero_id).expect("the hero loads");
@@ -767,7 +767,7 @@ fn a_game_save_reports_a_script_asset_made_in_code_left_out() {
     );
     let mut loaded = World::new();
     khora_data::scene::compose(&base, &save, &NoStamps)
-        .and_then(|record| khora_data::scene::prepare_game(&mut loaded, record))
+        .and_then(|record| khora_data::scene::prepare_game(&mut loaded, &record))
         .expect("the game prepares")
         .commit(&mut loaded, Identity::Keep);
 
@@ -826,7 +826,7 @@ fn a_game_save_file_naming_a_script_asset_made_in_code_drops_it() {
 
     let mut loaded = World::new();
     let applied = khora_data::scene::compose(&base, &save, &NoStamps)
-        .and_then(|record| khora_data::scene::prepare_game(&mut loaded, record))
+        .and_then(|record| khora_data::scene::prepare_game(&mut loaded, &record))
         .expect("the game prepares")
         .commit(&mut loaded, Identity::Keep);
 

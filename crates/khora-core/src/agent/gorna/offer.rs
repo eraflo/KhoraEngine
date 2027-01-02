@@ -21,7 +21,7 @@ use super::{AgentId, StrategyId};
 use crate::lane::cost::Cost;
 
 /// An agent's answer to an [`OfferRequest`](super::protocol::OfferRequest).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
     /// The offering agent.
     pub agent: AgentId,

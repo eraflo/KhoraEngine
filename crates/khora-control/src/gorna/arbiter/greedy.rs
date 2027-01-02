@@ -18,7 +18,7 @@ use khora_core::agent::gorna::protocol::Envelope;
 use khora_core::agent::gorna::protocol::{BindingConstraint, DecidedBy, Rejected};
 use khora_core::lane::cost::{Cost, Device};
 
-use super::super::decide::{breach, busiest, fits_envelope, micros, weight, Bid, Plan, Round};
+use super::super::decide::{breach, fits_envelope, micros, weight, Bid, Plan, Round};
 use super::problem::{charge, Problem};
 use super::{Proposal, Proposer};
 
@@ -31,19 +31,15 @@ impl Proposer for Greedy {
         DecidedBy::Greedy
     }
 
-    /// Returns the plan the greedy grows from `base`, the round planned as its
-    /// [`Problem`].
+    /// Returns the plan the greedy grows from the problem's base plans.
     ///
     /// Value counts weighed quality less what a switch charges. An upgrade
     /// that does not fit is rejected with the constraint it broke; a smaller
     /// one of the same agent may still fit. The price is the gain per µs of
     /// the last upgrade taken.
-    fn propose(&self, round: &Round<'_>, bids: &[&Bid], base: &[Plan]) -> Proposal {
-        let problem = Problem::of(round, bids, base);
-        let refs = problem.refs();
-        let round = &problem.round(round);
-        let bids = refs.as_slice();
-        let mut plans = base.to_vec();
+    fn propose(&self, problem: &Problem<'_>) -> Proposal {
+        let (round, bids) = (&problem.round, problem.bids.as_slice());
+        let mut plans = problem.base.to_vec();
         let mut price = None;
         let mut rejected = Vec::new();
         loop {
@@ -148,23 +144,23 @@ fn next_step(round: &Round<'_>, agent: usize, bid: &Bid, plan: &Plan) -> Option<
     let weight = weight(bid);
     let (cost_now, quality_now, charged_now) = match plan.row {
         Some(row) => (
-            micros(busiest(&rows[row].cost.time)),
+            micros(rows[row].cost.time.most()),
             rows[row].quality,
             charge(round, bid, row),
         ),
-        None => (micros(busiest(&plan.floor.time)), 0.0, 0.0),
+        None => (micros(plan.floor.time.most()), 0.0, 0.0),
     };
     rows.iter()
         .enumerate()
         .filter(|(row, candidate)| {
             !plan.out[*row]
                 && candidate.quality > quality_now
-                && micros(busiest(&candidate.cost.time)) >= cost_now
+                && micros(candidate.cost.time.most()) >= cost_now
         })
         .map(|(row, candidate)| {
             let gain = weight * f64::from(candidate.quality - quality_now)
                 - (charge(round, bid, row) - charged_now);
-            let extra = micros(busiest(&candidate.cost.time)) - cost_now;
+            let extra = micros(candidate.cost.time.most()) - cost_now;
             let slope = if extra == 0 {
                 f64::INFINITY
             } else {
